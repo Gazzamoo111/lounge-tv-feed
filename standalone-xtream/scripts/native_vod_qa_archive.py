@@ -88,7 +88,7 @@ def stage_archive(s3):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(checked(archive.extractfile(key).read(), digest))
         counts = json.loads((output / "counts.json").read_bytes())
-        for key, expected in {"movies": 5142, "series": 1641, "episodes": 48369}.items():
+        for key, expected in {"movie": 5142, "series": 1641, "episodes": 48369}.items():
             if counts.get(key) != expected:
                 raise RuntimeError("Unexpected archived VOD catalogue count")
         print("Approved catalogue counts: 5142 movies, 1641 series, 48369 episodes", flush=True)
