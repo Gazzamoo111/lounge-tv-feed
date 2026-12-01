@@ -1,0 +1,53 @@
+name: Stage archived native VOD for Issue 29 QA
+on:
+  push:
+    branches: [qa/native-vod-29]
+    paths: ['.github/workflows/native-vod-qa-stage.yml']
+permissions:
+  contents: read
+concurrency:
+  group: loungetv-native-vod-qa-stage
+  cancel-in-progress: false
+jobs:
+  verify-and-export:
+    environment: lounge-tv-xtream-production-refresh
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -m pip install -q boto3==1.42.78 cryptography==46.0.3
+      - name: Read and encrypt the approved production R2 archive
+        run: python standalone-xtream/scripts/native_vod_qa_archive.py export
+        env:
+          R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
+          LTV_CATALOGUE_D1_TOKEN: ${{ secrets.LTV_CATALOGUE_D1_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-native-vod-qa
+          path: native-vod-qa.bundle
+          retention-days: 1
+          if-no-files-found: error
+  stage-qa:
+    needs: verify-and-export
+    environment: lounge-tv-xtream-qa-refresh
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: encrypted-native-vod-qa
+      - run: python -m pip install -q boto3==1.42.78 cryptography==46.0.3
+      - name: Verify and stage the same release in QA R2
+        run: python standalone-xtream/scripts/native_vod_qa_archive.py stage
+        env:
+          R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
+          LTV_CATALOGUE_D1_TOKEN: ${{ secrets.LTV_CATALOGUE_D1_TOKEN }}
