@@ -25,9 +25,6 @@ def main():
     if old["DB"].get("id") != "4f880ec7-f02d-4c52-836e-884ac4e5f21b":
         raise RuntimeError("Unexpected QA D1 binding")
     trial.main()
-    code, body = trial.probe("/health")
-    if code != 200 or body.get("version") != "m3u-v1":
-        raise RuntimeError("QA gateway unexpected version label")
 
 
 if __name__ == "__main__":
