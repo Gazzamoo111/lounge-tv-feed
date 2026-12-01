@@ -1,0 +1,54 @@
+name: Renew the existing owner-only Issue 29 QA login
+on:
+  push:
+    branches: [qa/native-vod-29]
+    paths: ['.github/workflows/native-vod-qa-login.yml']
+permissions:
+  contents: read
+concurrency:
+  group: loungetv-native-vod-qa-login
+  cancel-in-progress: false
+jobs:
+  renew-qa-login:
+    environment: lounge-tv-xtream-qa-refresh
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CF_ACCOUNT: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
+      D1_TOKEN: ${{ secrets.LTV_CATALOGUE_D1_TOKEN }}
+    steps:
+      - name: Extend only the previously provisioned owner QA login
+        run: |
+          python - <<'PY'
+          from datetime import datetime, timezone
+          import json, os, urllib.request
+          database = '4f880ec7-f02d-4c52-836e-884ac4e5f21b'
+          url = f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CF_ACCOUNT']}/d1/database/{database}/query"
+          headers = {'Authorization': f"Bearer {os.environ['D1_TOKEN']}", 'Content-Type':'application/json'}
+          def query(sql, params):
+              request = urllib.request.Request(url, data=json.dumps({'sql':sql,'params':params}).encode(), headers=headers)
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  data = json.load(response)
+              assert data['success'] and len(data['result']) == 1
+              return data['result'][0]['results']
+          username = 'lounge-tv-qa'
+          sql = '''
+              SELECT enabled, expires_at, max_connections,
+                     length(provider_iv) > 0 AND length(provider_cipher) > 0 AS has_line
+              FROM accounts WHERE username = ?
+          '''
+          rows = query(sql, [username])
+          assert len(rows) == 1 and rows[0]['enabled'] == 1, 'Expected pre-existing enabled QA account'
+          old = rows[0]
+          now = int(datetime.now(timezone.utc).timestamp())
+          assert old['expires_at'] <= now, 'QA login changed since baseline'
+          expiry = now + 48 * 60 * 60
+          changed = query('UPDATE accounts SET expires_at = ? WHERE username = ? AND enabled = 1 AND expires_at = ? RETURNING expires_at',
+                          [expiry, username, old['expires_at']])
+          assert changed == [{'expires_at': expiry}], 'QA account expiry conditional write failed'
+          assert query(sql, [username]) == [{**old, 'expires_at': expiry}], 'QA account readback differed'
+          print('Owner-only QA gateway expiry renewed. Existing password, provider mapping and connection limit retained.')
+          print('Gateway expiry (UTC):', datetime.fromtimestamp(expiry, timezone.utc).isoformat())
+          print('Rollback expiry (Unix seconds):', old['expires_at'])
+          print('Existing provider mapping present:', bool(old['has_line']))
+          PY
