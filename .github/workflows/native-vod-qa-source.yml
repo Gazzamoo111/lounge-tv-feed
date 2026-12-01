@@ -49,7 +49,7 @@ jobs:
               modules = [(part.get_param('name', header='content-disposition'), part.get_filename(), part.get_content_type(), part.get_payload(decode=True)) for part in email.iter_parts()]
               print('Deployed multipart metadata:', [(name, filename, kind, len(data or b'')) for name, filename, kind, data in modules])
               code = [data for name, filename, kind, data in modules
-                      if re.search(r'\.(?:js|mjs)
+                      if (filename or name or '').endswith(('.js', '.mjs')) or kind in {'application/javascript', 'text/javascript', 'application/javascript+module'}]
               assert len(code) == 1, 'Expected a single deployed Worker module'
               body = code[0]
           local = (Path(os.environ['RUNNER_TEMP']) / 'bundled' / 'worker.js')
