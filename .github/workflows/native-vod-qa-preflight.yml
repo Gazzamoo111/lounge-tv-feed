@@ -1,0 +1,67 @@
+name: Issue 29 native VOD QA preflight
+on:
+  push:
+    branches: [qa/native-vod-29]
+    paths: ['.github/workflows/native-vod-qa-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  inspect-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: lounge-tv-xtream-production-refresh
+    env:
+      CF_ACCOUNT: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Read QA Worker deployment and non-secret configuration
+        run: |
+          python - <<'PY'
+          import json, os, urllib.error, urllib.request
+          name = 'loungetv-xtream-standalone-qa'
+          root = f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CF_ACCOUNT']}/workers/scripts/{name}"
+          token = os.environ['CF_TOKEN']
+          if not token:
+              raise SystemExit('Cloudflare Workers token absent')
+          def read(suffix):
+              request = urllib.request.Request(root + suffix, headers={'Authorization': f'Bearer {token}'})
+              try:
+                  with urllib.request.urlopen(request, timeout=20) as response:
+                      return json.load(response)['result']
+              except urllib.error.HTTPError as error:
+                  raise SystemExit(f'Cloudflare {suffix} returned HTTP {error.code}')
+          active = read('/deployments')['deployments'][0]['versions']
+          print('QA active versions:', active)
+          data = read('/settings')
+          for binding in data.get('bindings', []):
+              name = binding['name']
+              if name in {'ENABLE_VOD','ENABLE_VOD_M3U','ALLOW_HTTP_UPSTREAM','ENABLE_NZ_OVERRIDES','ENABLE_TVNZ_LICENSE_RELAY','NUVIO_M3U_DRM_FALLBACK','RELEASE'}:
+                  print(name, binding.get('text'))
+              else:
+                  print(name, binding.get('type'), binding.get('bucket_name', ''))
+          print('Compatibility date:', data.get('compatibility_date'))
+          PY
+  inspect-archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: lounge-tv-xtream-production-refresh
+    env:
+      R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
+    steps:
+      - run: python -m pip install -q boto3==1.42.78
+      - name: Verify pinned private archive manifest
+        run: |
+          python - <<'PY'
+          import boto3, json, os
+          from botocore.exceptions import ClientError
+          client = boto3.client('s3', endpoint_url=f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com", region_name='auto')
+          try:
+              key = 'vod/releases/v0474549ed95eb581b84507c4/manifest.json'
+              response = client.get_object(Bucket='loungetv-xtream-production-private', Key=key)
+          except ClientError as error:
+              raise SystemExit(f"Archived manifest read HTTP {error.response['ResponseMetadata']['HTTPStatusCode']}")
+          manifest = json.load(response['Body'])
+          print('Archive manifest exists. Fields:', sorted(manifest))
+          PY
