@@ -1,3 +1,9 @@
+## Issue #29 native VOD QA paused | 2 December 2026 Taipei
+
+Owner paused pending credentials. The [QA activation](https://github.com/Gazzamoo111/lounge-tv-feed/actions/runs/46763772854) was cancelled before its activation job ran. Cancellation was also requested for the [QA archive copy](https://github.com/Gazzamoo111/lounge-tv-feed/actions/runs/46762906062); any partial immutable QA objects can be verified and resumed. The source export verified all 7,336 archive objects for `v0474549ed95eb581b84507c4`. The [source preflight](https://github.com/Gazzamoo111/lounge-tv-feed/actions/runs/46763534770) matched active QA Worker `ad8494b3-1905-4205-99dd-4af8c25c08a4` to `e7229194084e9ccca02cff293ccc5fcc0561e7db`.
+
+The existing owner-only QA login was renewed through 4 December, 06:50 Taipei, with its original password and provider mapping. Authenticated QA Live TV and the DRM-aware M3U returned 25 categories and 13,072 streams. XMLTV contained 188,927 programmes; Sky Sport 1 decoded 10 sampled frames. VOD artwork delivery, authenticated VOD actions and movie and episode playback still need verification after activation. The QA-only workflow is on `qa/native-vod-29`. QA Worker rollback reference is `ad8494b3-1905-4205-99dd-4af8c25c08a4`. No production deployment or production catalogue write from this work.
+
 ## Channel 9 Sydney restored | 27 November 2026 NZDT
 
 The [alternate BEST inventory probe](https://github.com/Gazzamoo111/lounge-tv-feed/actions/runs/45912859104)
