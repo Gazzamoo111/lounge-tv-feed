@@ -26,8 +26,18 @@ def run():
         group_ids = {str(group["category_id"]) for group in categories}
         if not group_ids or len({int(row[id_name]) for row in rows}) != count or len(rows) != count:
             raise RuntimeError(f"Invalid {kind} list count, category list or duplicate ID")
-        if any(str(row["category_id"]) not in group_ids for row in rows):
-            raise RuntimeError(f"Missing primary {kind} category")
+        uncategorized = 0
+        for row in rows:
+            primary = str(row["category_id"])
+            memberships = [str(category) for category in row["category_ids"]]
+            # The archived builder uses the Xtream sentinel 0 for titles
+            # that did not meet any curated category's inclusion rules.
+            if primary == "0" and not memberships:
+                uncategorized += 1
+                continue
+            if not memberships or primary != memberships[0] or not set(memberships) <= group_ids:
+                raise RuntimeError(f"Invalid {kind} category membership")
+        print(f"{kind}: {uncategorized} approved titles without a curated category")
         sample = next(row for row in rows if urlsplit(row[icon_field] or "").hostname == "image.tmdb.org")
         stable_id = sample[id_name]
         info = read(f"{kind}/detail/{stable_id}.json")
