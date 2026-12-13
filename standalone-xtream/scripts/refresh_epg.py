@@ -115,8 +115,23 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
             raise RuntimeError('Recovery did not improve coverage without regression')
         if maintenance:
             upcoming_after = sum(quality[1] for quality in after.values())
-            if current_after * 100 < len(after) * 95 or upcoming_after * 100 < len(after) * 95:
-                raise RuntimeError('Scheduled candidate is below the mapped-channel coverage floor')
+            if not after:
+                raise RuntimeError('No approved visible EPG mappings; keeping the active guide')
+            below_floor = current_after * 100 < len(after) * 95 or upcoming_after * 100 < len(after) * 95
+            if below_floor:
+                upcoming_before = sum(quality[1] for quality in before.values())
+                # A degraded guide must not become frozen when a source fails.
+                # Keep the 95% target; publish only an improving recovery when already below it.
+                already_degraded = current_before * 100 < len(before) * 95 or upcoming_before * 100 < len(before) * 95
+                improving = (current_after >= current_before and upcoming_after >= upcoming_before
+                             and (current_after > current_before or upcoming_after > upcoming_before))
+                if not (already_degraded and improving):
+                    raise RuntimeError('Scheduled candidate is below the mapped-channel coverage floor without recovery gains')
+                print('EPG_DEGRADED_RECOVERY', json.dumps({
+                    'current_before': current_before, 'current_after': current_after,
+                    'next_12h_before': upcoming_before, 'next_12h_after': upcoming_after,
+                    'mapped_visible': len(after), 'visible_regressions': lost,
+                }), flush=True)
             if not all(after.get(sid) == (True, True) for sid in FREEVIEW):
                 raise RuntimeError('Scheduled candidate is missing a protected Freeview listing')
             gained = any(before[sid] != after[sid] or streams[sid] in extended for sid in before)
