@@ -307,6 +307,7 @@ def publish(client, now, bucket=BUCKET, *, recover=False, dry_run=False, mainten
         if stored != {name: len(raw) for name, raw in assets.items()}:
             raise RuntimeError('Staged guide assets do not match the expected inventory')
     updated = {
+        **current,
         'release': catalogue_release,
         'epg_release': release,
         'previous_epg_release': epg_release,
