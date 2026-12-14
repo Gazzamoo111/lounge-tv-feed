@@ -220,6 +220,136 @@ def nz_candidate(visible, streams, now):
     return out
 
 
+REGIONS={'2':'au','3':'uk','4':'uk','5':'us','6':'us','7':'us'}
+REGIONAL_FEEDS={
+    'au-syd':'https://xmltv.net/xml_files/Sydney.xml',
+    'au-mel':'https://xmltv.net/xml_files/Melbourne.xml',
+    'au-globe':'https://raw.githubusercontent.com/globetvapp/epg/main/Australia/australia1.xml',
+    'au-db':'https://github.com/Debe2025/global-tv-schedule-grabber/raw/main/epg_db/Australia/guide.xml',
+    'au-sydney':'https://i.mjh.nz/au/Sydney/epg.xml.gz',
+    'uk-sky':'https://raw.githubusercontent.com/Permanently/sky-epg-xmltv/main/guides/london_hd.xml',
+    'uk-free':'https://raw.githubusercontent.com/dp247/Freeview-EPG/master/epg.xml',
+    'uk-db':'https://github.com/Debe2025/global-tv-schedule-grabber/raw/main/epg_db/Unitedkingdom/guide.xml',
+    'uk-share':'https://epgshare01.online/epgshare01/epg_ripper_UK1.xml.gz',
+    'us-db':'https://github.com/Debe2025/global-tv-schedule-grabber/raw/main/epg_db/Usa/guide.xml',
+    'us-sport':'https://epgshare01.online/epgshare01/epg_ripper_US_SPORTS1.xml.gz',
+    'us-share':'https://epgshare01.online/epgshare01/epg_ripper_US2.xml.gz',
+    'us-guide':'https://raw.githubusercontent.com/acidjesuz/EPGTalk/master/US_guide.xml.gz',
+    'us-local':'https://raw.githubusercontent.com/acidjesuz/EPGTalk/master/US_local_guide.xml.gz',
+    'uk-guide':'https://raw.githubusercontent.com/acidjesuz/EPGTalk/master/UK_guide.xml.gz',
+    'au-share':'https://epgshare01.online/epgshare01/epg_ripper_AU1.xml.gz',
+}
+def simplify(name):
+    name=re.sub(r'^(?:US[A]?|UK|AU[S]?|GB)\s*[:|\-]\s*','',name.strip(),flags=re.I)
+    name=re.sub(r'\b(?:hd|fhd|uhd|sd|raw|1080p|720p|4k)\b','',name.lower())
+    return re.sub('[^a-z0-9+]','',name.replace('&','and'))
+
+def market(item, gid, key):
+    fixed=REGIONS.get(str(item.get('category_id')))
+    if fixed:return fixed
+    for label in (gid,key,item.get('epg_channel_id'),item.get('name')):
+        m=re.search(r'(?:\.(uk|gb|us|au)$|^(gb|uk|us|usa|au|aus)\s*[:|\-])',str(label),re.I)
+        if m:return {'gb':'uk','usa':'us','aus':'au'}.get((m[1] or m[2]).lower(),(m[1] or m[2]).lower())
+
+def regional(visible, streams, winners, now):
+    from collections import Counter
+    labels=defaultdict(lambda:defaultdict(set))
+    for sid,item in visible.items():
+        cat=str(item.get('category_id'))
+        if cat not in '2 3 4 5 6 7 8 10 11 12 13 14 15 16 24'.split():continue
+        gid=streams.get(sid)
+        key=winners.get(gid,('',None))[1]
+        region=market(item,gid,key)
+        if not region:continue
+        for token in [item['name'],gid,key,item.get('epg_channel_id')]:
+            if not token:continue
+            if token!=item['name'] and not re.search(r'\.(?:uk|gb|au|us)$',token,re.I):continue
+            label=simplify(re.sub(r'\.(uk|us|au|gb)$','',token,flags=re.I))
+            if len(label)>=3 and not label.isdigit() and label not in ('abc','nbc','fox','cbs','seven','nine','ten','bbc','itv','pbs'):
+                labels[region][label].add(sid)
+    if not labels:return {}
+    def one(name):
+        region=name[:2]
+        with tempfile.TemporaryDirectory() as tmp:
+            path,status=fetch(dict(id=name,url=REGIONAL_FEEDS[name]),Path(tmp),refresh=True,max_mb=180)
+            if status!='downloaded':
+                print('WORLD_FAIL',name,'download',flush=True)
+                return {}
+            byname=defaultdict(set)
+            try:
+                with open_guide(path) as f:
+                    for _,el in ET.iterparse(f):
+                        if el.tag=='programme':break
+                        if el.tag!='channel':continue
+                        cid=el.get('id','')
+                        for title in [e.text for e in el.findall('display-name')]+[re.sub(r'\.(uk|us|au|gb)$','',cid,flags=re.I)]:
+                            if not title:continue
+                            label=simplify(title)
+                            if label:byname[label].add(cid)
+                        el.clear()
+                matches=defaultdict(set)
+                for label,sids in labels[region].items():
+                    if len(byname.get(label,()))!=1:continue
+                    for sid in sids:matches[sid].update(byname[label])
+                pairs={s:next(iter(ids)) for s,ids in matches.items() if len(ids)==1}
+                data=read_programmes(path,set(pairs.values()),now,horizon_hours=HOURS)
+                print('WORLD_FEED',name,len(byname),len(pairs),len(data),sum(min(days(rows,now))==DAY for rows in data.values()),flush=True)
+                return {s:data[k] for s,k in pairs.items() if data.get(k)}
+            except Exception as e:
+                print('WORLD_FAIL',name,type(e).__name__,flush=True)
+                return {}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return dict(zip(REGIONAL_FEEDS,pool.map(one,REGIONAL_FEEDS)))
+
+
+def improve(primary,other,now):
+    combo=merge_schedule(primary,other)
+    a,b=days(combo,now),days(other,now)
+    if (sum(b)>sum(a) and all(x>=y for x,y in zip(b,a)) and
+        all(x or not y for x,y in zip(best_program_quality(other,now),best_program_quality(combo,now)))):
+        return other
+    return combo
+
+
+def add_regional(visible,streams,winners,previous,schedules,now,extended):
+    feeds=regional(visible,streams,winners,now)
+    used=defaultdict(int)
+    for name,results in feeds.items():
+        for sid,rows in results.items():
+            gid=streams.get(sid)
+            if not gid:continue
+            old=schedules[gid]
+            better=improve(old,rows,now)
+            if sum(days(better,now))>sum(days(old,now)):
+                schedules[gid]=better
+                used[name]+=1
+                extended.add(gid)
+    print('WORLD_GAINS',json.dumps(used),flush=True)
+    groups=defaultdict(lambda:[0]*9)
+    examples=defaultdict(list)
+    for sid,item in visible.items():
+        gid=streams.get(sid)
+        c=str(item.get('category_id'))
+        row=groups[c]
+        a=days(previous.get(gid,[]),now)
+        b=days(schedules.get(gid,[]),now)
+        row[0]+=1
+        row[1]+=int(bool(gid))
+        row[2]+=sum(a)
+        row[3]+=sum(b)
+        row[4]+=int(min(b)==DAY)
+        row[5]+=int(b[6]>0)
+        row[6]+=int(b[0]==DAY)
+        row[7]+=int(not gid and any(sid in data for data in feeds.values()))
+        row[8]+=int(sum(b)>0)
+        if c in '2 3 4 5 6 7 8 11 13 14 15'.split() and len(examples[c])<7 and min(b)!=DAY:
+            examples[c].append([simplify(item['name'])[:32],round(sum(b)/6048)])
+    for row in groups.values():
+        for i in [2,3]:row[i]=round(row[i]/(6048*row[0]),3)
+    print('WORLD_GROUPS',json.dumps(groups),flush=True)
+    print('WORLD_GAPS',json.dumps(examples),flush=True)
+
+
 def build_assets(sources, mappings, catalogue, now, load_events, *,
                  previous=None, visible=None, maintenance=False):
     """Emit a guide only when every approved channel has a genuine schedule."""
@@ -257,7 +387,7 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
             ('sample-uk', 'https://raw.githubusercontent.com/acidjesuz/EPGTalk/master/UK_guide.xml.gz'),
             ('sample-nz', 'https://epgshare01.online/epgshare01/epg_ripper_NZ1.xml.gz'),
             ('sample-au', 'https://epgshare01.online/epgshare01/epg_ripper_AU1.xml.gz')):
-            if not any(src.get('url') == url for src in indexed.values()):
+            if url not in REGIONAL_FEEDS.values() and not any(src.get('url') == url for src in indexed.values()):
                 indexed[name] = dict(id=name, url=url, max_mb=150)
                 wanted[name] = set()
         for ids in wanted.values():
@@ -320,6 +450,8 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
                 extended.add(guide_id)
         schedules[guide_id] = fresh
     if probe:
+        if previous is not None:
+            add_regional(visible,streams,winners,previous,schedules,now,extended)
         print('WEEK_EXACT_BACKFILL', json.dumps(supplement),flush=True)
     missing = sum(
         not any(best_program_quality(entries, now)) for entries in schedules.values()
