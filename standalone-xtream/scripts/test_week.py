@@ -87,4 +87,15 @@ class Feeds(unittest.TestCase):
         self.assertIn('WEEK_EXACT_BACKFILL',output.getvalue())
         assets,count=r.build_assets([dict(id='source')],mappings,catalogue,now,feed,visible=visible)
         self.assertEqual(count,2849*2)
+    def test_nz(self):
+        self.assertEqual(r.nz_label("NZ | Sky Sport 1 HD"), "skysport1")
+        self.assertNotEqual(r.nz_label("Sky Sport 10"),r.nz_label("Sky Sport 1"))
+        self.assertNotEqual(r.nz_label("Three +1"),r.nz_label("Three"))
+        self.assertEqual(r.nz_label("Whakaata Māori"),r.nz_label("Maori TV"))
+    def test_ambiguous(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/"nz.xml"
+            path.write_text('<tv><channel id="x"><display-name>Three</display-name></channel><channel id="y"><display-name>Three</display-name></channel>'+row(0,1)[2]+'</tv>')
+            with patch.object(r,'fetch',return_value=(path,"downloaded")):
+                self.assertFalse(r.nz_candidate({1:dict(name='Three',category_id=1)},{1:'abc'},now))
 if __name__=='__main__':unittest.main()
