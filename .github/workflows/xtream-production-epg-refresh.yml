@@ -1,4 +1,4 @@
-name: Audit Lounge TV seven-day guide (read only)
+name: Audit Lounge TV 48-hour core and extended guide (read only)
 on:
   push:
     branches: [qa/epg-week-audit-20261215]
@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: d0aa0ec47a63b80140cc035c6ce64b10500e20b2
+          ref: 765af92c3b248c2db0223c7b2fd90b84ca342317
           persist-credentials: false
           sparse-checkout: standalone-xtream/scripts
       - uses: actions/setup-python@v5
