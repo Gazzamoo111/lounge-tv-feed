@@ -1,10 +1,7 @@
-name: Refresh Lounge TV Xtream Production EPG
+name: Audit Lounge TV seven-day guide (read only)
 on:
-  workflow_dispatch:
-  schedule:
-    - cron: '37 2,8,14,20 * * *'
   push:
-    branches: [main, fix/epg-recovery-workflow-20261213]
+    branches: [qa/epg-week-audit-20261215]
     paths: ['.github/workflows/xtream-production-epg-refresh.yml']
 permissions:
   contents: read
@@ -19,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 74f413074f1aed75f4c20f1aa0942e0408b65be2
+          ref: 9941c53788fb6b26a61da1f05fba790f92be0587
           persist-credentials: false
           sparse-checkout: standalone-xtream/scripts
       - uses: actions/setup-python@v5
@@ -28,6 +25,7 @@ jobs:
       - run: python -m pip install boto3==1.42.78
       - name: Validate candidate without writing to production
         env:
+          LTV_WEEK_AUDIT: '1'
           LTV_XTREAM_R2_BUCKET: loungetv-xtream-production-private
           R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
@@ -35,11 +33,3 @@ jobs:
         run: |
           python -m py_compile standalone-xtream/scripts/refresh_epg.py
           python standalone-xtream/scripts/refresh_epg.py --scheduled-production --dry-run
-      - name: Validate and refresh only the production guide
-        if: github.ref == 'refs/heads/main'
-        env:
-          LTV_XTREAM_R2_BUCKET: loungetv-xtream-production-private
-          R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
-        run: python standalone-xtream/scripts/refresh_epg.py --scheduled-production
