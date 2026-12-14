@@ -92,6 +92,10 @@ class Feeds(unittest.TestCase):
         self.assertNotEqual(r.nz_label("Sky Sport 10"),r.nz_label("Sky Sport 1"))
         self.assertNotEqual(r.nz_label("Three +1"),r.nz_label("Three"))
         self.assertEqual(r.nz_label("Whakaata Māori"),r.nz_label("Maori TV"))
+    def test_sky(self):
+        self.assertEqual(r.nz_label("SKY SPORTS NZ PL"),r.nz_label("Sky Sport 8 Premier League"))
+        self.assertEqual(r.nz_label("Sky Sports NZ 1"),"skysport1")
+        self.assertNotEqual(r.nz_label("Sky Sports NZ Select"),r.nz_label("Sky Sport 8 Premier League"))
     def test_ambiguous(self):
         with tempfile.TemporaryDirectory() as temp:
             path=Path(temp)/"nz.xml"
