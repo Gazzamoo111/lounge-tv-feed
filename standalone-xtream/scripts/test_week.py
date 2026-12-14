@@ -141,4 +141,42 @@ class Supplier(unittest.TestCase):
         self.assertNotIn('abcsydney',r.aliases('ABC TV VIC','au'))
         self.assertNotEqual(r.aliases('SBS VIC','au'),r.aliases('SBS NSW','au'))
 
+class Core(unittest.TestCase):
+    def measure(self,rows):
+        return r.coverage48({1:{'category_id':2}},{1:'x'},{'x':rows},now)
+    def test_boundary(self):
+        result=self.measure([row(-1,2),row(2,48)])
+        self.assertEqual(result['mapped'],[1,1,1,1,1,1,0,0,172800,86400,1])
+        self.assertEqual(r.check48(result),[])
+    def test_gap(self):
+        g=self.measure([row(-2,16),row(16.5,75)])
+        self.assertEqual(g['linear'][3:9],[0,0,0,1,0,171000])
+        self.assertIn('mapped 48h',r.check48(g))
+    def test_late(self):
+        self.assertEqual(self.measure([row(48,168)])['mapped'][5:8],[0,0,1])
+    def test_unlinked(self):
+        d=r.coverage48({1:{'category_id':1},2:{'category_id':1},3:{'category_id':25}},
+                       {1:'x'},{'x':[row(0,3),row(3,48)]},now)
+        self.assertEqual([d[k][0] for k in ['mapped','linear','all']],[1,2,3])
+        self.assertIn('linear inventory',r.check48(d))
+    def test_shorter_gap(self):
+        old=[row(0,2),row(2,8),row(9,50),row(51,110)]
+        new=[row(0,2),row(2,12),row(12,50)]
+        improved=r.improve(old,new,now)
+        self.assertEqual(self.measure(improved)['all'][5],1)
+        self.assertIn(old[-1],improved)
+    def test_no_publish(self):
+        with patch.dict(r.os.environ,clear=True):
+            with self.assertRaises(RuntimeError):r.publish(None,now)
+    def test_hold(self):
+        import check_48h
+        self.assertTrue(check_48h.blockers({}))
+        g=self.measure([row(-1,2),row(2,48)])
+        evidence=dict(CORE_ACTIVE=g,CORE_TEST=g,WEEK_COMPARE={'regressed_streams':0},
+                      EPG_RECOVERY_COVERAGE={'visible_regressions':0},WEEK_STORAGE={'exceeds_budget':False},
+                      EPG_RECOVERY_STAGED={'programmes':2})
+        self.assertEqual(check_48h.blockers(evidence),[])
+        evidence['CORE_TEST']=self.measure([row(1,48)])
+        self.assertTrue(check_48h.blockers(evidence))
+
 if __name__=='__main__':unittest.main()
