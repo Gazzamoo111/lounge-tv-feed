@@ -1,4 +1,4 @@
-name: Audit Lounge TV 48-hour core and extended guide (read only)
+name: Audit Lounge TV catalogue (read only)
 on:
   push:
     branches: [qa/epg-week-audit-20261215]
@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: d470da6b06fc0c4dca45018e58f522c498d57ed8
+          ref: d8d11a9c9ffa26e1bbdfb89109397ff1c6556ecd
           persist-credentials: false
           sparse-checkout: standalone-xtream/scripts
       - uses: actions/setup-python@v5
@@ -31,5 +31,5 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
         run: |
-          python -m py_compile standalone-xtream/scripts/refresh_epg.py
-          python standalone-xtream/scripts/refresh_epg.py --scheduled-production --dry-run
+          python -m py_compile standalone-xtream/scripts/lineup.py
+          python standalone-xtream/scripts/lineup.py --dry-run
