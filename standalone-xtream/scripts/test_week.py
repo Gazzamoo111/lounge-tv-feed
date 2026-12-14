@@ -123,4 +123,22 @@ class International(unittest.TestCase):
                 data=r.regional({1:dict(category_id=3,name='Sky News')},{},{},now)
                 self.assertEqual(data,{'uk-fixture':{}})
 
+class Supplier(unittest.TestCase):
+    def test_empty_coverage_in_denominator(self):
+        from score_supplier import score
+        rows=[dict(stream_id=str(i),category='US',current_id='a',supplier_id=k) for i,k in enumerate(['b',''])]
+        result=score(rows,{'b':[row(0,168)]},{'a':[row(0,24)]},now)['US']
+        self.assertEqual(result['all_168h'],1)
+        self.assertEqual(result['combined_pct'],57.14)
+        self.assertEqual(result['missing'],1)
+        self.assertEqual(result['day7_pct'],50)
+        with self.assertRaises(ValueError):score(rows*2,{},{},now)
+    def test_us_market(self):
+        self.assertIn('market:abcatlanta',r.aliases('ABC 2 Atlanta GA WSB','us',True))
+        self.assertNotIn('market:abcatlanta',r.aliases('NBC Atlanta','us',True))
+    def test_au_market(self):
+        self.assertIn('abcsydney',r.aliases('ABC TV NSW','au'))
+        self.assertNotIn('abcsydney',r.aliases('ABC TV VIC','au'))
+        self.assertNotEqual(r.aliases('SBS VIC','au'),r.aliases('SBS NSW','au'))
+
 if __name__=='__main__':unittest.main()
