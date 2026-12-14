@@ -341,9 +341,20 @@ def aliases(text, region, local=False):
     return out
 
 
+def extra_labels(title, region):
+    raw = re.sub(r'\.(?:gb|uk|us|au)$','',title,flags=re.I)
+    name = re.sub(r'(?<=[a-z0-9])(?:[uf]?hd|1080p|720p)$','',simplify(raw))
+    name = re.sub(r'^(?:nowtv|prime|tv)(?=sky|tntsports|espn|discovery|nickelodeon|foxsports|disney|natgeo|cartoonnetwork)', '', name)
+    if region=='us':
+        name={'foxsports1':'fs1','foxsports2':'fs2','nationalgeographic':'natgeo','nationalgeographicwild':'natgeowild','espnnews':'espnews','discoverychannel':'discovery','bigtennetwork':'btn','turnerclassicmovies':'tcm'}.get(name,name)
+    if region=='uk':
+        name={'skysportsplus':'skysports+','skysp+':'skysports+','skysportsformula1':'skysportsf1','skysportsracing':'skysportsracing','natgeo':'nationalgeographic','skyshowcaseuk':'skyshowcase'}.get(name,name)
+    return aliases(name,region)-{'kids','sports','movie','movies','live','plus','network'}
+
 def regional(visible, streams, winners, now):
     from collections import Counter
     labels=defaultdict(lambda:defaultdict(set))
+    extra=defaultdict(lambda:defaultdict(set))
     for sid,item in visible.items():
         cat=str(item.get('category_id'))
         if cat not in '2 3 4 5 6 7 8 10 11 12 13 14 15 16 24'.split():continue
@@ -355,6 +366,9 @@ def regional(visible, streams, winners, now):
             if not token:continue
             if token!=item['name'] and not re.search(r'\.(?:uk|gb|au|us)$',token,re.I):continue
             raw=re.sub(r'\.(uk|us|au|gb)$','',token,flags=re.I)
+            if gid and cat!='7':
+                for label in extra_labels(raw,region):
+                    extra[region][label].add(sid)
             for label in aliases(raw,region,cat=='7'):
                 labels[region][label].add(sid)
     if not labels:return {}
@@ -366,6 +380,7 @@ def regional(visible, streams, winners, now):
                 print('WORLD_FAIL',name,'download',flush=True)
                 return {}
             byname=defaultdict(set)
+            alt=defaultdict(set)
             try:
                 with open_guide(path) as f:
                     for _,el in ET.iterparse(f):
@@ -374,6 +389,8 @@ def regional(visible, streams, winners, now):
                         cid=el.get('id','')
                         for title in [e.text for e in el.findall('display-name')]+[re.sub(r'\.(uk|us|au|gb)$','',cid,flags=re.I)]:
                             if not title:continue
+                            for label in extra_labels(title,region):
+                                alt[label].add(cid)
                             for label in aliases(title,region,True):
                                 byname[label].add(cid)
                             if name in ('au-syd','au-mel','au-sydney'):
@@ -390,6 +407,11 @@ def regional(visible, streams, winners, now):
                         if label.startswith(('call:','market:')) and str(visible[sid]['category_id'])!='7':continue
                         matches[sid].update(byname[label])
                 pairs={s:next(iter(ids)) for s,ids in matches.items() if len(ids)==1}
+                other=defaultdict(set)
+                for label,sids in extra[region].items():
+                    for sid in sids:
+                        if sid not in matches:other[sid].update(alt.get(label,()))
+                pairs.update({('extra',sid):next(iter(ids)) for sid,ids in other.items() if len(ids)==1})
                 data=read_programmes(path,set(pairs.values()),now,horizon_hours=HOURS)
                 stops=[(max(b for a,b,x in rows)-now).total_seconds()/3600 for rows in data.values() if rows]
                 print('WORLD_HORIZON',name,len(stops),sum(x>=168 for x in stops),round(max(stops,default=0),1),flush=True)
@@ -419,6 +441,7 @@ def add_regional(visible,streams,winners,previous,schedules,now,extended):
     used=defaultdict(int)
     for name,results in feeds.items():
         for sid,rows in results.items():
+            if isinstance(sid,tuple):continue
             gid=streams.get(sid)
             if not gid:continue
             old=schedules[gid]
@@ -427,7 +450,29 @@ def add_regional(visible,streams,winners,previous,schedules,now,extended):
                 schedules[gid]=better
                 used[name]+=1
                 extended.add(gid)
-    print('WORLD_GAINS',json.dumps(used),flush=True)
+    print('MATCH_BASE',json.dumps(coverage48(visible,streams,schedules,now)),flush=True)
+    for name,results in feeds.items():
+        for token,rows in results.items():
+            if not isinstance(token,tuple):continue
+            sid=token[1]
+            gid=streams[sid]
+            old=schedules[gid]
+            better=improve(old,rows,now)
+            if sum(days(better,now)[:2])>sum(days(old,now)[:2]):
+                print('MATCH_GAIN',name,simplify(visible[sid]['name'])[:28],flush=True)
+                schedules[gid]=better
+                extended.add(gid)
+    gaps=defaultdict(set)
+    for sid,item in visible.items():
+        c=str(item.get('category_id'))
+        if c not in '2 3 4 5 6 8 11 13 14'.split():continue
+        gid=streams.get(sid)
+        total=sum(days(schedules.get(gid,[]),now)[:2])
+        if total<2*DAY:
+            key=winners.get(gid,('',None))[1]
+            gaps[c].add((market(item,gid,key) or '?')+('~' if total else '-' if gid else '!')+simplify(item['name'])[:26])
+    for c,v in gaps.items():print('MATCH_GAPS',c,','.join(sorted(v)),flush=True)
+    print('WORLD_GAINS' ,json.dumps(used),flush=True)
     groups=defaultdict(lambda:[0]*9)
     examples=defaultdict(list)
     for sid,item in visible.items():
