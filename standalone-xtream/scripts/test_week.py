@@ -102,6 +102,48 @@ class Feeds(unittest.TestCase):
             path.write_text('<tv><channel id="x"><display-name>Three</display-name></channel><channel id="y"><display-name>Three</display-name></channel>'+row(0,1)[2]+'</tv>')
             with patch.object(r,'fetch',return_value=(path,"downloaded")):
                 self.assertFalse(r.nz_candidate({1:dict(name='Three',category_id=1)},{1:'abc'},now))
+class FurtherCoverage(unittest.TestCase):
+    def test_boundary_repair(self):
+        old=[row(0,3),row(3,6),row(7,9),row(9,48)]
+        donor=[row(3,5),row(5,9)]
+        self.assertEqual(r.bridge(old,donor,now),[old[0],*donor,old[-1]])
+    def test_no_clipping(self):
+        old=[row(0,4),row(6,48)]
+        self.assertEqual(r.bridge(old,[row(3,7)],now),old)
+    def test_conflict(self):
+        old=[row(0,3),row(4,48)]
+        self.assertEqual(r.bridge(old,[row(0,3,'Different'),row(3,4)],now),old)
+    def test_direction(self):
+        self.assertFalse(r.extra_labels('HBO West','us') & r.extra_labels('HBO East','us'))
+        self.assertFalse(r.extra_labels('Film4 +1','uk') & r.extra_labels('Film4','uk'))
+    def test_abbreviations(self):
+        self.assertTrue(r.extra_labels('Fox Sports 1 HD','us') & r.extra_labels('FS1.us','us'))
+        self.assertTrue(r.extra_labels('Sky Sports Plus','uk') & r.extra_labels('SkySp+','uk'))
+
+    def test_9now_state(self):
+        self.assertEqual(r.extra_labels('9Now 9Gem NSW','au'),{'9gemsydney'})
+        self.assertEqual(r.extra_labels('9Now 9Gem VIC','au'),{'9gemmelbourne'})
+    def test_prefixes(self):
+        self.assertEqual(r.extra_labels('TV | TV Land','us'),{'tvland'})
+        self.assertEqual(r.extra_labels('Sky Sports Premier League HEVC','uk'),r.extra_labels('Sky Sports PL','uk'))
+        self.assertFalse(r.extra_labels('Sky Sports PL','uk') & r.extra_labels('Sky Sports Plus','uk'))
+    def test_regional_dry_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'guide'
+            for extra, count in [('',1),('<channel id="y"><display-name>9Gem Sydney</display-name></channel>',0)]:
+                path.write_text('<tv><channel id="x"><display-name>9Gem Sydney</display-name></channel>'+extra+row(-1,48)[2]+'</tv>')
+                visible={1:dict(category_id=2,name='9Now 9Gem NSW'),2:dict(category_id=2,name='9Now 9Gem VIC'),3:dict(category_id=2,name='9Now 9Gem NSW')}
+                with patch.object(r,'fetch',return_value=(path,'downloaded')),patch.object(r,'REGIONAL_FEEDS',{'au-fixture':'unused'}):
+                    data=r.regional(visible,{1:'a',2:'b'},{},now)['au-fixture']
+                    self.assertEqual(set(data),{('extra',1)} if count else set())
+    def test_no_sports_cross_region(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'guide'
+            path.write_text('<tv><channel id="x"><display-name>Premier Sports 1</display-name></channel>'+row(-1,48)[2]+'</tv>')
+            with patch.object(r,'fetch',return_value=(path,'downloaded')),patch.object(r,'REGIONAL_FEEDS',{'uk-fixture':'unused'}):
+                data=r.regional({1:dict(category_id=4,name='NOW HK Premier Sports 1')},{1:'a'},{},now)
+                self.assertFalse(data.get('uk-fixture'))
+
 class International(unittest.TestCase):
     def test_region(self):
         self.assertEqual(r.market(dict(category_id=3),'a.us',None),'uk')
