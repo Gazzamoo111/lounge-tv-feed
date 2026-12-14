@@ -113,6 +113,8 @@ def audit(visible, streams, previous, schedules, now, winners):
             group[4] += int(gid is not None and stats['candidate'][gid][-1]>0)
         nz_stats = [(nz_label(v['name']),round(sum(stats['candidate'][streams[sid]])/6048,2))
                      for sid,v in visible.items() if str(v.get('category_id'))=='1' and sid in streams]
+        print('WEEK_NZ_UNLINKED', json.dumps([nz_label(v['name']) for sid,v in visible.items()
+              if str(v.get('category_id'))=='1' and sid not in streams]),flush=True)
         print('WEEK_NZ_AIRTIME',json.dumps(nz_stats),flush=True)
         print('WEEK_GROUPS',json.dumps(groups),flush=True)
         for source in sorted(set(v[0] for v in winners.values())):
@@ -168,6 +170,10 @@ def nz_label(label):
     name = re.sub('[^a-z0-9+]', '', name)
     aliases = {'tvnz1':'tvnzone','tvnz2':'tvnztwo','tvone':'tvnzone','tv2':'tvnztwo',
                'tv3':'three','maoritelevision':'maoritv','whakaatamaori':'maoritv'}
+    name = re.sub(r'^skysports?nz(?=\d|pl|select|premierleague)', 'skysport',name)
+    if name in {'skysportpl','skysportpremierleague','skysport8premierleague','skysport8pl',
+                'skysportpremierleague8','skysport8epl','skysport8prem','skysport8premier'}:
+        name='skysport8'
     return aliases.get(name,name)
 
 
@@ -200,6 +206,7 @@ def nz_candidate(visible, streams, now):
                             el.clear()
                         elif el.tag=='programme':
                             break
+                print('WEEK_NZ_SPORT_NAMES',json.dumps(sorted(k for k in byname if k.startswith('skysport'))),flush=True)
                 pairs = {name:next(iter(byname[name])) for name in targets if len(byname[name])==1}
                 rows = read_programmes(path, set(pairs.values()), now, horizon_hours=HOURS)
                 for name, source_id in pairs.items():
