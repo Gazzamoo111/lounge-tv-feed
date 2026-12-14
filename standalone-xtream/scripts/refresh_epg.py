@@ -136,7 +136,11 @@ def download_events(source, wanted, cache_dir, now):
         return read_programmes(path, wanted, now, horizon_hours=HOURS)
     except ET.ParseError as error:
         print('WEEK_XML_ERROR', source['id'], error.code, error.position, flush=True)
-        if error.code != 4:
+        with open_guide(path) as handle:
+            head = handle.read(4096).lower()
+            print('WEEK_FORMAT', source['id'], 'xmltv' if b'<tv' in head else
+                  'html' if b'<html' in head or b'<!doctype html' in head else 'other', flush=True)
+        if error.code != 4 or b'<tv' not in head:
             raise
         # Only repair bare ampersands and invalid XML 1.0 control characters.
         # Require a complete new parse. Never recover partial or truncated XML.
@@ -177,6 +181,26 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
     if (len(catalogue), len(streams), len(winners)) != (14_717 + extra, 3_235 + extra, 2_849 + extra):
         raise ValueError('Approved catalogue or mapping count changed')
 
+    # Compare exact, country-qualified XMLTV identifiers only in the isolated audit.
+    probe = bool(os.environ.get('LTV_WEEK_AUDIT'))
+    keys = {}
+    if probe:
+        for gid, (_, key) in winners.items():
+            keys[gid] = {k for k in (gid, key) if re.fullmatch(
+                r'[A-Za-z0-9_.+:-]{2,100}\.(?:us|uk|gb|au|nz|ca)', k, re.I)}
+        common = set().union(*keys.values())
+        for name, url in (
+            ('sample-us', 'https://raw.githubusercontent.com/acidjesuz/EPGTalk/master/US_guide.xml.gz'),
+            ('sample-uk', 'https://raw.githubusercontent.com/acidjesuz/EPGTalk/master/UK_guide.xml.gz'),
+            ('sample-nz', 'https://epgshare01.online/epgshare01/epg_ripper_NZ1.xml.gz'),
+            ('sample-au', 'https://epgshare01.online/epgshare01/epg_ripper_AU1.xml.gz')):
+            if not any(src.get('url') == url for src in indexed.values()):
+                indexed[name] = dict(id=name, url=url, max_mb=150)
+                wanted[name] = set()
+        for ids in wanted.values():
+            ids.update(common)
+        print('WEEK_ELIGIBLE', len(common), flush=True)
+
     def load(ident):
         try:
             return load_events(indexed[ident], wanted[ident])
@@ -189,6 +213,8 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
     with ThreadPoolExecutor(max_workers=6) as pool:
         events = dict(zip(wanted, pool.map(load, wanted)))
     schedules = {}
+    supplement = defaultdict(int)
+    visible_gids = {g for sid,g in streams.items() if visible and sid in visible}
     extended = set()
     for guide_id, (source, ident) in winners.items():
         fresh = events[source].get(ident, [])
@@ -207,7 +233,22 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
                 fresh = old
             elif fresh_end > old_end and any(new_quality):
                 extended.add(guide_id)
+        if probe and guide_id in visible_gids and guide_id not in FREEVIEW.values():
+            for donor in sorted(events):
+                if donor == source:
+                    continue
+                for key in sorted(keys[guide_id]):
+                    alt = events[donor].get(key)
+                    if not alt:
+                        continue
+                    merged = merge_schedule(fresh, alt)
+                    if sum(days(merged, now)) > sum(days(fresh, now)):
+                        fresh = merged
+                        supplement[donor] += 1
+                        extended.add(guide_id)
         schedules[guide_id] = fresh
+    if probe:
+        print('WEEK_EXACT_BACKFILL', json.dumps(supplement),flush=True)
     missing = sum(
         not any(best_program_quality(entries, now)) for entries in schedules.values()
     )
