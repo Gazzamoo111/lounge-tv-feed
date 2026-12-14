@@ -31,6 +31,79 @@ FREEVIEW_SOURCE = {
 }
 
 
+HOURS = 192
+DAY = 86400
+
+
+def merge_schedule(fresh, old):
+    """Fresh corrections win. Reuse complete non-conflicting previous programmes only."""
+    from bisect import bisect_left
+    if not fresh:
+        return old
+    fresh = sorted(fresh, key=lambda x: x[:2])
+    starts, ends = [], []
+    for a, b, _ in fresh:
+        starts.append(a)
+        ends.append(max(b, ends[-1]) if ends else b)
+    kept = []
+    for a, b, xml in old:
+        index = bisect_left(starts, b)
+        if not index or ends[index-1] <= a:
+            kept.append((a, b, xml))
+    return fresh + kept
+
+
+def days(rows, now):
+    """Union of covered seconds per rolling UTC day. Never double-count overlaps."""
+    result = [0]*7
+    cursor = 0
+    for start, stop, _ in sorted(rows, key=lambda r: r[0]):
+        a = max(cursor, int((start-now).total_seconds()))
+        b = min(7*DAY, int((stop-now).total_seconds()))
+        if a >= b:
+            continue
+        cursor = b
+        while a < b:
+            i = a // DAY
+            end = min(b, (i+1)*DAY)
+            result[i] += end-a
+            a = end
+    return result
+
+
+def audit(visible, streams, previous, schedules, now, winners):
+    from collections import Counter
+    weights = Counter(streams[sid] for sid in visible if sid in streams)
+    stats = {}
+    for label, data in [('active', previous), ('candidate', schedules)]:
+        totals = [0]*7
+        complete = [0]*7
+        full = 0
+        missed = Counter()
+        stats[label] = {}
+        for gid, n in weights.items():
+            seconds = days(data.get(gid, []), now)
+            stats[label][gid] = seconds
+            missed[winners[gid][0]] += (7*DAY-sum(seconds))*n
+            full += n*(min(seconds)==DAY)
+            for i, value in enumerate(seconds):
+                totals[i] += n*value
+                complete[i] += n*(value==DAY)
+        print('WEEK_GUIDE', json.dumps(dict(
+            sample=label, visible=len(visible), mapped=sum(weights.values()),
+            unmapped=len(visible)-sum(weights.values()), continuous_week=full,
+            full_days=complete, all_airtime_pct=[round(x*100/(len(visible)*DAY),3) for x in totals],
+            mapped_airtime_pct=[round(x*100/(sum(weights.values())*DAY),3) for x in totals],
+            freeview_full=sum(min(stats[label].get(g,[0]))==DAY for g in FREEVIEW.values()),
+            largest_missing_source_hours=sorted([round(x/3600) for x in missed.values()], reverse=True)[:5]
+        )), flush=True)
+    regressed = sum(n for gid,n in weights.items()
+                    if any(a>b for a,b in zip(stats['active'][gid],stats['candidate'][gid])))
+    improved = {gid for gid in weights if sum(stats['candidate'][gid])>sum(stats['active'][gid])}
+    print('WEEK_COMPARE', json.dumps(dict(regressed_streams=regressed, improved_guide_ids=len(improved))),flush=True)
+    return regressed, improved
+
+
 def download_events(source, wanted, cache_dir, now):
     if not re.fullmatch(r'[a-zA-Z0-9_-]+', source['id']) or urlsplit(source['url']).scheme != 'https':
         raise ValueError('Invalid approved source configuration')
@@ -38,7 +111,7 @@ def download_events(source, wanted, cache_dir, now):
     path, status = fetch(source, cache_dir, refresh=True, max_mb=cap_mb)
     if path is None or status != 'downloaded':
         raise RuntimeError(f"Guide source unavailable: {source['id']}")
-    return read_programmes(path, wanted, now)
+    return read_programmes(path, wanted, now, horizon_hours=HOURS)
 
 
 def build_assets(sources, mappings, catalogue, now, load_events, *,
@@ -82,6 +155,7 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
         fresh = events[source].get(ident, [])
         if previous is not None:
             old = previous.get(guide_id, [])
+            fresh = merge_schedule(fresh, old)
             old_quality = best_program_quality(old, now)
             new_quality = best_program_quality(fresh, now)
             # A source outage or narrower horizon must not displace usable live data.
@@ -99,6 +173,10 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
     if missing and previous is None:
         raise RuntimeError(f'{missing} approved guide IDs lack current or upcoming schedules; keeping the active guide')
     if previous is not None:
+        regressed, improved = audit(visible, streams, previous, schedules, now, winners)
+        extended.update(improved)
+        if regressed and not os.environ.get('LTV_WEEK_AUDIT'):
+            raise RuntimeError('Seven-day coverage regression')
         before = {sid: best_program_quality(previous.get(gid, []), now)
                   for sid, gid in streams.items() if sid in visible}
         after = {sid: best_program_quality(schedules[streams[sid]], now) for sid in before}
@@ -140,13 +218,17 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
                 'mapped_visible': len(after), 'visible_schedules_extended': sum(
                     streams[sid] in extended for sid in after), 'will_publish': gained,
             }), flush=True)
-            if not gained:
+            if not gained and not os.environ.get('LTV_WEEK_AUDIT'):
                 return {}, 0
 
-    guide = ET.Element('tv', {'generator-info-name': 'Lounge TV verified EPG'})
+    import io
+    buffer = io.BytesIO()
+    writer = gzip.GzipFile(fileobj=buffer, mode='wb', compresslevel=6, mtime=0)
+    writer.write(b'<?xml version="1.0" encoding="utf-8"?><tv generator-info-name="Lounge TV verified EPG">')
     for guide_id, name in display.items():
-        channel = ET.SubElement(guide, 'channel', {'id': guide_id})
+        channel = ET.Element('channel', {'id': guide_id})
         ET.SubElement(channel, 'display-name').text = name
+        writer.write(ET.tostring(channel, encoding="utf-8"))
     short = {}
     count = 0
     utc_format = '%Y-%m-%d %H:%M:%S'
@@ -162,7 +244,7 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
                 continue
             seen.add(identity)
             programme.set('channel', guide_id)
-            guide.append(programme)
+            writer.write(ET.tostring(programme, encoding="utf-8"))
             count += 1
             if stop <= now or len(listings) >= 60:
                 continue
@@ -176,8 +258,10 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
                 'has_archive': 0,
             })
         short[guide_id] = gzip.compress(json.dumps({'epg_listings': listings}, separators=(',', ':')).encode(), mtime=0)
+    writer.write(b'</tv>')
+    writer.close()
     assets = {
-        'epg/guide.xml.gz': gzip.compress(ET.tostring(guide, encoding='utf-8', xml_declaration=True), mtime=0),
+        'epg/guide.xml.gz': buffer.getvalue(),
         **{f'epg/short/{stream_id}.json': short[guide_id] for stream_id, guide_id in streams.items()},
     }
     return assets, count
@@ -217,7 +301,7 @@ def compile_current(client, now, bucket=BUCKET, *, recover=False, maintenance=Fa
             previous_path = Path(cache_dir) / 'previous.xml.gz'
             with client.get_object(Bucket=bucket, Key=f'releases/{epg_release}/epg/guide.xml.gz')['Body'] as body:
                 previous_path.write_bytes(body.read())
-            previous = read_programmes(previous_path, approved_guides, now, horizon_hours=168)
+            previous = read_programmes(previous_path, approved_guides, now, horizon_hours=HOURS)
             new_catalogue = list(catalogue)
             new_mappings = list(mappings['items'])
             for stream_id, guide_id in FREEVIEW.items():
@@ -265,6 +349,8 @@ def remove_old_scheduled_assets(client, bucket, now, active, previous, active_et
 
 
 def publish(client, now, bucket=BUCKET, *, recover=False, dry_run=False, maintenance=False):
+    if os.environ.get('LTV_WEEK_AUDIT') and not dry_run:
+        raise RuntimeError('QA is read only')
     current, etag, assets, count = compile_current(client, now, bucket, recover=recover, maintenance=maintenance)
     catalogue_release = current['release']
     epg_release = current.get('epg_release', catalogue_release)
@@ -272,6 +358,9 @@ def publish(client, now, bucket=BUCKET, *, recover=False, dry_run=False, mainten
         print('EPG_SCHEDULE_VERIFIED_NO_CHANGE', epg_release, flush=True)
         return
     if dry_run:
+        size = sum(map(len, assets.values()))
+        print('WEEK_STORAGE', json.dumps(dict(release_bytes=size, guide_bytes=len(assets['epg/guide.xml.gz']),
+              worst_case_30_releases=size*30, exceeds_budget=size*30>MAX_REFRESH_BYTES)), flush=True)
         print('EPG_RECOVERY_STAGED', json.dumps({'catalogue': catalogue_release, 'active_guide': epg_release,
               'streams': len(assets) - 1, 'programmes': count}), flush=True)
         return
@@ -345,3 +434,4 @@ if __name__ == '__main__':
         raise ValueError('Scheduled refresh must target the production bucket')
     publish(r2, datetime.now(timezone.utc), bucket, recover=args.recover_production or args.scheduled_production,
             dry_run=args.dry_run, maintenance=args.scheduled_production)
+
