@@ -1,0 +1,241 @@
+"""Lounge TV display transformation and guarded release."""
+import json, os, re, argparse
+from collections import Counter,defaultdict
+
+
+import tempfile
+from pathlib import Path
+# Existing category identifiers stay fixed. The API array supplies the menu order.
+MENU = {
+    '1':'New Zealand', '2':'Australia', '8':'World Sport',
+    '4':'UK & Ireland Sport', '6':'US Sport', '11':'Movies',
+    '13':'Kids & Family', '3':'UK Entertainment', '5':'US Entertainment',
+    '14':'Documentaries & Lifestyle', '7':'US Local TV', '16':'Music',
+    '15':'Free Streaming TV', '10':'Streaming Channels', '12':'Movie Streams',
+    '17':'Relax', '24':'Holiday TV', '18':'24/7 Movies', '19':'24/7 Series',
+    '20':'24/7 Comedy & Reality', '21':'24/7 Drama & Crime',
+    '22':'24/7 Streaming', '23':'24/7 Kids & Cartoons', '25':'Live Events & PPV'
+}
+ICONS='🇳🇿 🇦🇺 🌍 🇬🇧 🇺🇸 🎬 🧸 🇬🇧 🇺🇸 🔎 📡 🎵 📺 📲 🎟️ 🌿 🎄 🍿 📺 😄 🎭 🎞️ 🧩 🏆'.split()
+MENU={k:icon+' '+v for (k,v),icon in zip(MENU.items(),ICONS,strict=True)}
+PRIORITY={
+    '1':['tvnz 1','tvnz one','tv one','tvnz 2','tvnz two','tv 2','three','tv3','bravo','whakaata maori','maori tv','te reo','duke','tvnz duke','sky open','sky sport'],
+    '2':['abc sydney','abc melbourne','abc tv','sbs','channel 7','seven','channel 9','nine','channel 10','ten','fox sports'],
+    '3':['bbc one','bbc 1','bbc two','bbc 2','itv1','itv 1','channel 4','channel 5','sky showcase','sky atlantic'],
+    '4':['sky sports main event','sky sports premier league','sky sports football','sky sports','tnt sports','premier sports'],
+    '5':['abc','cbs','nbc','fox','fx','usa network','tnt','tbs'],
+    '6':['espn','espn2','espn 2','fox sports','fs1','fs2','nfl network','nba tv','mlb network','nhl network'],
+    '8':['espn','fox sports','bein sports','tnt sports','dazn','supersport','astro','now hk'],
+    '11':['sky cinema premiere','sky cinema','hbo','cinemax','showtime','starz','tcm'],
+    '13':['disney','nickelodeon','nick jr','cartoon network','cbeebies','cbbc','abc kids'],
+    '14':['discovery','national geographic','nat geo','animal planet','history','bbc earth','sky documentaries','sky nature']
+}
+import unicodedata
+def key(s):
+    return ''.join(x for x in unicodedata.normalize('NFKD',s.casefold()) if not unicodedata.combining(x))
+def natural(s):
+    return tuple((1,int(x)) if x.isdigit() else (0,x) for x in re.split(r'(\d+)',key(s)))
+def parts(name):
+    m=re.match(r'^(NZ|AUS?|UK|GB|USA?)\s*[|:]\s*(.+)$',name.strip(),re.I)
+    if not m:return '',name.strip()
+    return {'USA':'US','AUS':'AU','GB':'UK'}.get(m[1].upper(),m[1].upper()),m[2].strip()
+def compact(s):
+    return re.sub('[^a-z0-9+]','',key(s))
+def destination(c,body):
+    v=compact(body)
+    if c=='4' and re.match(r'^(?:nowhk|supersports?(?:action|blitz|cricket|events|football|golf|grandstand|liga|maximo|motorsport|play|psl|rugby|tennis|variety)|astro(?:grandstand|premierleague)|(?:uk)?beinsports?(?:au|asia))',v):
+        return '8'
+    if c=='13' and re.fullmatch('247kids[0-9]+',v):return '23'
+    return c
+COUNTRY={'1':'NZ','2':'AU','3':'UK','4':'UK','5':'US','6':'US','7':'US'}
+def sortable(body,c):
+    clean=re.sub(r'^(?:NOW TV|PRIME|TV)\s*[|:]\s*','',body,flags=re.I)
+    clean=re.sub(r'\b(?:HEVC|UHD|FHD|HD|SD|RAW|1080p|720p)\b','',clean,flags=re.I).strip()
+    rank=next((i for i,p in enumerate(PRIORITY.get(c,())) if re.match(re.escape(p)+r'(?:\b|\d)',key(clean))),100)
+    if re.fullmatch(r'(?:realityshow|chuchutv|247kids)\d+',compact(clean)):rank=200
+    return rank,natural(clean),natural(body)
+def compile_lineup(groups,rows):
+    # Resolve nested provider prefixes and name collisions before returning any view.
+    # Reject cycles. Never allow a second category move or loss of identity.
+    initial={x['stream_id']:x for x in rows}
+    for attempt in range(5):
+        menu,ordered,buckets=one_pass(groups,rows)
+        for x in ordered:
+            old=initial[x['stream_id']]
+            expected=destination(str(old['category_id']),parts(old['name'])[1])
+            if str(x['category_id'])!=expected:
+                raise ValueError('Unexpected category change')
+        if ordered==rows and menu==groups:
+            return menu,ordered,buckets
+        groups,rows=menu,ordered
+    raise ValueError('Unstable labels')
+
+def one_pass(groups,rows):
+    g={str(x['category_id']):x for x in groups}
+    byid={x['stream_id']:x for x in rows}
+    if len(g)!=len(groups) or set(g)!=set(MENU) or len(byid)!=len(rows):
+        raise ValueError('Catalogue structure changed')
+    menu=[dict(g[c],category_name=name) for c,name in MENU.items()]
+    # Country suffixes disambiguate shared brands in the all-channels view.
+    shared=Counter(key(parts(x['name'])[1]) for x in rows)
+    buckets=defaultdict(list)
+    for x in rows:
+        c=str(x['category_id'])
+        if c not in g:raise ValueError('Orphan channel')
+        country,body=parts(x['name'])
+        d=destination(c,body)
+        name=x['name']
+        if c!='25':
+            name=re.sub(r'\s+',' ',x['name']).strip()
+            if country and country==COUNTRY.get(c) and not parts(body)[0] and (c!=d or shared[key(body)]==1):
+                name=re.sub(r'\s+',' ',body).strip()
+            elif country:
+                name=re.sub(r'\s+',' ',body).strip()+' ('+country+')'
+        buckets[d].append(dict(x,name=name,category_id=g[d]['category_id'] if c!=d else x['category_id']))
+    ordered=[]
+    for c in MENU:
+        items=buckets[c]
+        if not items:raise ValueError('Empty category')
+        if c!='25':
+            # Retain original qualifiers where simplifying creates ambiguity.
+            collisions=Counter(key(x['name']) for x in items)
+            for x in items:
+                if collisions[key(x['name'])]>1:x['name']=byid[x['stream_id']]['name']
+            items.sort(key=lambda x:sortable(x['name'],c))
+        ordered.extend(items)
+    if Counter(x['stream_id'] for x in ordered)!=Counter(x['stream_id'] for x in rows):
+        raise ValueError('Stream membership changed')
+    for x in ordered:
+        old=byid[x['stream_id']]
+        if not x['name'].strip() or old!=dict(x,name=old['name'],category_id=old['category_id']):
+            raise ValueError('Protected field changed')
+    if buckets['25']!=[x for x in rows if str(x['category_id'])=='25']:
+        raise ValueError('Event schedule changed')
+    return menu,ordered,buckets
+
+def inspect(groups,rows):
+    menu,ordered,buckets=compile_lineup(groups,rows)
+    again=compile_lineup(menu,ordered)
+    if again[:2]!=(menu,ordered):
+        print('LINE_DRIFT',sum(a!=b for a,b in zip(ordered,again[1])))
+        raise ValueError('Second pass changed guide')
+    old={x['stream_id']:x for x in rows}
+    moves=Counter((str(old[x['stream_id']]['category_id']),str(x['category_id'])) for x in ordered if old[x['stream_id']]['category_id']!=x['category_id'])
+    print('LINE_REPEAT',len(ordered)-len({key(x['name'].strip()) for x in ordered}))
+    print('LINE_MOVES',sorted(moves.items()))
+    print('LINE_TOTAL',len(rows),len(ordered),'renamed',sum(old[x['stream_id']]['name']!=x['name'] for x in ordered))
+    for c in MENU:
+        items=buckets[c]
+        print('LINE_GROUP',c,len(items),len(items)-len({key(x['name'].strip()) for x in items}),sum(not x.get('stream_icon') for x in items))
+    # Validate serialised category and full views, with a private rollback snapshot.
+    with tempfile.TemporaryDirectory() as tmp:
+        path=Path(tmp)
+        def write(file,value):
+            p=path/file
+            p.write_text(json.dumps(value,ensure_ascii=False))
+            return json.loads(p.read_text())
+        rollback=write('before.json',[groups,rows])
+        write('live_categories.json',menu)
+        rebuilt=[x for c in MENU for x in write('live_'+c+'.json',buckets[c])]
+        if rebuilt!=write('live_all.json',ordered) or rollback!=[groups,rows]:
+            raise ValueError('Round trip failed')
+        print('LINE_CHECKS views=26 rollback=pass protected=pass events=pass repeat=pass')
+
+import html,importlib,sys
+def transform(assets):
+    groups,rows=[json.loads(assets[k]) for k in (sync.CATEGORIES,sync.LIVE)]
+    inspect(groups,rows)
+    menu,ordered,buckets=compile_lineup(groups,rows)
+    require(len(rows)>=12000 and len(buckets['1'])>=24 and len(menu)==24,'Unexpected inventory')
+    marker=json.loads(assets[cleanup.MARKER])
+    require(marker['categories_sha256']==sync.sha(assets[sync.CATEGORIES]),'Unknown category revision')
+    output=dict(assets)
+    output[sync.CATEGORIES]=sync.encode(menu)
+    marker['categories_sha256']=sync.sha(output[sync.CATEGORIES])
+    output[cleanup.MARKER]=sync.encode(marker)
+    output[sync.LIVE]=sync.encode(ordered)
+    for cat,items in buckets.items():
+        output[f'catalog/by-category/{cat}.json']=sync.encode(items)
+    header,*blocks=re.split(rb'(?m)(?=^#EXTINF:)',assets[sync.PLAYLIST])
+    routes=re.compile(rb'^\{\{BASE\}\}/live/\{\{USER\}\}/\{\{PASS\}\}/(\d+)\.(?:ts|mpd|m3u8)\r?$',re.M)
+    entries={int(routes.search(b)[1]):b for b in blocks}
+    require(len(entries)==len(blocks)==len(rows),'Ambiguous playlist routes')
+    def block(row):
+        first,sep,rest=entries[row['stream_id']].partition(b'\n')
+        title=row['name'].encode()
+        require(b'\n' not in title and b'\r' not in title,'Invalid label')
+        group=html.escape(MENU[str(row['category_id'])],quote=True).encode()
+        attr=html.escape(row['name'],quote=True).encode()
+        first,n=re.subn(rb'group-title="[^"]*"',lambda _:b'group-title="'+group+b'"',first)
+        require(n==1,'Missing playlist category')
+        first=re.sub(rb'tvg-name="[^"]*"',lambda _:b'tvg-name="'+attr+b'"',first)
+        m=re.match(rb'^#EXTINF:[^ ]+(?: +[\w-]+="[^"]*")* *,',first)
+        require(m,'Unexpected playlist header')
+        return first[:m.end()]+title+(b'\r' if first.endswith(b'\r') else b'')+sep+rest
+    output[sync.PLAYLIST]=header+b''.join(block(x) for x in ordered)
+    require(output.keys()==assets.keys(),'Asset inventory differs')
+    sync.run_builder(output,baselineOnly=True)
+    return output
+
+def run(action):
+    r=cleanup.client()
+    bucket=sync.QA if action=='qa' else sync.PROD
+    pointer,etag=sync.active(r,bucket)
+    path=Path('cleanup.bundle')
+    cipher=cleanup.bundle_cipher()
+    release=f'vcat-cleanup-36-{os.environ["GITHUB_RUN_ID"]}-{os.environ["GITHUB_RUN_ATTEMPT"]}'
+    if action=='prepare':
+        original=sync.catalogue(r,bucket,pointer['release'])
+        sync.run_builder(original,baselineOnly=True)
+        assets=transform(original)
+        require(sync.guide_contract(r,bucket,assets)==sync.guide_contract(r,bucket,original),'EPG mismatch')
+        groups,streams=sync.provider_inventory()
+        def policy(a):
+            return sync.approved_production_policy(a,json.loads(a[sync.LIVE]),groups,streams)['groups']
+        old,new=policy(original),policy(assets)
+        lost=set(old)-set(new)
+        print('LINE_POLICY lost',len(lost),'targets',sorted(set(old[k]['target'] for k in lost)))
+        require(not lost and len(new)>0,'Supplier group regression')
+        data={'baseline':pointer['release'],'assets':{k:v.decode() for k,v in assets.items()}}
+        path.write_bytes(cipher.encrypt(sync.encode(data)))
+        print('LINE_VALIDATED',len(assets),sync.sha(assets[sync.LIVE]))
+        return
+    data=json.loads(cipher.decrypt(path.read_bytes()))
+    assets={k:v.encode() for k,v in data['assets'].items()}
+    sync.run_builder(assets,baselineOnly=True)
+    manifest={'parent':pointer['release'],'production_baseline':data['baseline'],
+              'assets':{k:sync.sha(v) for k,v in assets.items()}}
+    if action=='publish':
+        require(os.environ['GITHUB_REF']=='refs/heads/main','Main branch required')
+        require(data['baseline']==pointer['release'],'Production changed during QA')
+        original=sync.catalogue(r,bucket,pointer['release'])
+        require(transform(original)==assets,'Production candidate drift')
+        require(sync.guide_contract(r,bucket,assets)==sync.guide_contract(r,bucket,original),'EPG changed')
+        rollback=release+'-rollback'
+        sync.stage(r,bucket,rollback,original,{'parent':pointer['release'],'assets':{k:sync.sha(v) for k,v in original.items()}})
+        require(sync.catalogue(r,bucket,rollback)==original,'Rollback snapshot mismatch')
+        manifest['rollback_snapshot']=rollback
+    else:
+        require(action=='qa','Invalid action')
+    sync.stage(r,bucket,release,assets,manifest)
+    require(sync.catalogue(r,bucket,release)==assets,'Readback failed')
+    print('LINE_STAGED',action,release,len(assets))
+    if action=='publish':
+        try:
+            sync.switch(r,bucket,pointer,etag,release)
+            live,_=sync.active(r,bucket)
+            require(live['release']==release and sync.catalogue(r,bucket,live['release'])==assets,'Active mismatch')
+            print('LINE_LIVE',release,rollback,live.get('epg_release'),flush=True)
+        except Exception:
+            current,tag=sync.active(r,bucket)
+            if current['release']==release:sync.rollback(r,bucket,current,tag,release)
+            raise
+if __name__=='__main__':
+    cleanup=importlib.import_module('catalogue-cleanup')
+    sync=cleanup.sync
+    require=sync.require
+    try:
+        run(sys.argv[1])
+    except Exception as exc:
+        print('LINE_FAILED',type(exc).__name__,str(exc)[:100] if isinstance(exc,sync.SyncError) else '',flush=True)
+        sys.exit(1)
