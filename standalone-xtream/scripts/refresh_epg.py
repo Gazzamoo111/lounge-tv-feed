@@ -14,7 +14,7 @@ import tempfile
 from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 
-from epg_compiler import best_program_quality, fetch, read_programmes
+from epg_compiler import open_guide, best_program_quality, fetch, read_programmes
 
 BUCKET = 'loungetv-xtream-private'
 PRODUCTION_BUCKET = 'loungetv-xtream-production-private'
@@ -101,7 +101,28 @@ def audit(visible, streams, previous, schedules, now, winners):
                     if any(a>b for a,b in zip(stats['active'][gid],stats['candidate'][gid])))
     improved = {gid for gid in weights if sum(stats['candidate'][gid])>sum(stats['active'][gid])}
     print('WEEK_COMPARE', json.dumps(dict(regressed_streams=regressed, improved_guide_ids=len(improved))),flush=True)
+    if os.environ.get('LTV_WEEK_AUDIT'):
+        groups = defaultdict(lambda: [0,0,0,0,0])
+        for sid, item in visible.items():
+            gid = streams.get(sid)
+            group = groups[str(item.get('category_id'))]
+            group[0] += 1
+            group[1] += int(bool(item.get('epg_channel_id')))
+            group[2] += int(gid is not None)
+            group[3] += int(gid is None and item.get('epg_channel_id') in winners)
+            group[4] += int(gid is not None and stats['candidate'][gid][-1]>0)
+        print('WEEK_GROUPS',json.dumps(groups),flush=True)
+        for source in sorted(set(v[0] for v in winners.values())):
+            gids = [g for g in weights if winners[g][0]==source]
+            if gids:
+                print('WEEK_SOURCE',source,len(gids),sum(stats['candidate'][g][0]>0 for g in gids),
+                      sum(stats['candidate'][g][-1]>0 for g in gids),flush=True)
     return regressed, improved
+
+
+def clean_xml(line):
+    line = re.sub(rb'[\x00-\x08\x0b\x0c\x0e-\x1f]', b'', line)
+    return re.sub(rb'&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)', b'&amp;', line)
 
 
 def download_events(source, wanted, cache_dir, now):
@@ -111,7 +132,25 @@ def download_events(source, wanted, cache_dir, now):
     path, status = fetch(source, cache_dir, refresh=True, max_mb=cap_mb)
     if path is None or status != 'downloaded':
         raise RuntimeError(f"Guide source unavailable: {source['id']}")
-    return read_programmes(path, wanted, now, horizon_hours=HOURS)
+    try:
+        return read_programmes(path, wanted, now, horizon_hours=HOURS)
+    except ET.ParseError as error:
+        print('WEEK_XML_ERROR', source['id'], error.code, error.position, flush=True)
+        if error.code != 4:
+            raise
+        # Only repair bare ampersands and invalid XML 1.0 control characters.
+        # Require a complete new parse. Never recover partial or truncated XML.
+        cleaned = path.with_suffix('.clean')
+        size = 0
+        with open_guide(path) as body, cleaned.open('wb') as out:
+            for line in body:
+                size += len(line)
+                if size > cap_mb * 1024 * 1024 * 10:
+                    raise RuntimeError('Expanded XML exceeds limit')
+                out.write(clean_xml(line))
+        got = read_programmes(cleaned, wanted, now, horizon_hours=HOURS)
+        print('WEEK_XML_RECOVERED', source['id'], len(got), flush=True)
+        return got
 
 
 def build_assets(sources, mappings, catalogue, now, load_events, *,
@@ -156,6 +195,8 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
         if previous is not None:
             old = previous.get(guide_id, [])
             fresh = merge_schedule(fresh, old)
+            if any(a>b for a,b in zip(days(old, now),days(fresh, now))):
+                fresh = old
             old_quality = best_program_quality(old, now)
             new_quality = best_program_quality(fresh, now)
             # A source outage or narrower horizon must not displace usable live data.
@@ -175,7 +216,7 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
     if previous is not None:
         regressed, improved = audit(visible, streams, previous, schedules, now, winners)
         extended.update(improved)
-        if regressed and not os.environ.get('LTV_WEEK_AUDIT'):
+        if regressed:
             raise RuntimeError('Seven-day coverage regression')
         before = {sid: best_program_quality(previous.get(gid, []), now)
                   for sid, gid in streams.items() if sid in visible}
@@ -282,6 +323,9 @@ def compile_current(client, now, bucket=BUCKET, *, recover=False, maintenance=Fa
     mappings, _ = get(f'{INPUTS}/LoungeTV_EPG_Mappings.json')
     catalogue, _ = get(f'releases/{catalogue_release}/catalog/live_all.json')
     visible = {row['stream_id']: row for row in catalogue}
+    if os.environ.get('LTV_WEEK_AUDIT'):
+        groups, _ = get(f'releases/{catalogue_release}/catalog/live_categories.json')
+        print('WEEK_CATEGORIES',json.dumps({str(x['category_id']):x['category_name'] for x in groups}),flush=True)
     if bucket == PRODUCTION_BUCKET:
         original, _ = get(f'{INPUTS}/catalogue-index-baseline.json')
         approved_guides = {
