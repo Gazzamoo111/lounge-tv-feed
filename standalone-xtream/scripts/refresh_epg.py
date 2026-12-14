@@ -225,13 +225,13 @@ REGIONAL_FEEDS={
     'au-syd':'https://xmltv.net/xml_files/Sydney.xml',
     'au-mel':'https://xmltv.net/xml_files/Melbourne.xml',
     'us-merged':'https://vcicio.github.io/US-EPG/merged_epg.xml.gz',
-    'au-db':'https://github.com/Debe2025/global-tv-schedule-grabber/raw/main/epg_db/Australia/guide.xml',
+    'au-pw':'https://epg.pw/xmltv/epg_AU.xml.gz',
+    'us-pw':'https://epg.pw/xmltv/epg_US.xml.gz',
+    'uk-pw':'https://epg.pw/xmltv/epg_GB.xml.gz',
     'au-sydney':'https://i.mjh.nz/au/Sydney/epg.xml.gz',
     'uk-sky':'https://raw.githubusercontent.com/Permanently/sky-epg-xmltv/main/guides/london_hd.xml',
     'uk-free':'https://raw.githubusercontent.com/dp247/Freeview-EPG/master/epg.xml',
     'uk-share':'https://epgshare01.online/epgshare01/epg_ripper_UK1.xml.gz',
-    'us-db':'https://github.com/Debe2025/global-tv-schedule-grabber/raw/main/epg_db/Usa/guide.xml',
-    'us-sport':'https://epgshare01.online/epgshare01/epg_ripper_US_SPORTS1.xml.gz',
     'us-share':'https://epgshare01.online/epgshare01/epg_ripper_US2.xml.gz',
     'us-guide':'https://raw.githubusercontent.com/acidjesuz/EPGTalk/master/US_guide.xml.gz',
     'us-local':'https://raw.githubusercontent.com/acidjesuz/EPGTalk/master/US_local_guide.xml.gz',
@@ -258,12 +258,22 @@ def aliases(text, region, local=False):
             for call in re.findall(r'(?<![A-Z0-9])([KW][A-Z]{2,3})(?:-TV|-DT)?(?![A-Z0-9])',text.upper()):
                 if call not in {'WEST','KIDS','WGN','WILD','WWE'}:
                     out.add('call:'+call)
+        if local:
+            m=re.match(r'^(abc|fox|cbs|nbc|cw|pbs)\d*(atlanta|austin|boston|miami|phoenix|denver|newyork|losangeles|chicago|seattle|houston|dallas|orlando|philadelphia|portland|sandiego|tampa|detroit|lasvegas|nashville|neworleans|baltimore|sanfrancisco|indianapolis|pittsburgh|minneapolis|charlotte|cleveland|cincinnati)(?:[a-z]{2})?(?:[wk][a-z]{2,3})?$',s)
+            if m and m[2]!='portland' and m[1]!='pbs':
+                out.add('market:'+m[1]+m[2])
         s=re.sub(r'^tv(?=espn|foxsports|disney|nbc|cbs|abc|tnt|nfl|hbo|showtime)', '',s)
     if region=='uk':
         s=re.sub(r'^(?:nowtv|prime)(?=sky|tntsports|eurosport)', '',s)
         s=re.sub(r'^(?:bbcone|bbc1)(?=london$)','bbc1',s)
         s=re.sub(r'^(?:bbctwo)(?=england$|$)','bbc2',s)
-        s={'bbcthree':'bbc3','bbcfour':'bbc4','channel5':'5uk','skyspmainevent':'skysportsmainevent',
+        s=re.sub(r'^skysp(?:orts|ort|ts)?(?=main|prem|football|f1|golf|news|cricket|tennis|racing|arena|action|mix|plus|darts)', 'skysports',s)
+        s={'skysportsme':'skysportsmainevent','skysportsmain':'skysportsmainevent',
+           'skysportspl':'skysportspremierleague','skysportsprem':'skysportspremierleague',
+           'skysportsfootb':'skysportsfootball','skysportsfoot':'skysportsfootball',
+           'skysportsdarts':'skysportsdarts','bbconelon':'bbc1london',
+           'bbc2england':'bbc2','skycinemaprem':'skycinemapremiere','skypremiere':'skycinemapremiere',
+           'skyshowcaseuk':'skyshowcase','bbcthree':'bbc3','bbcfour':'bbc4','channel5':'5uk','skyspmainevent':'skysportsmainevent',
            'skyspfootball':'skysportsfootball','skysppremierleague':'skysportspremierleague',
            'skyspgolf':'skysportsgolf','skyspaction':'skysportsaction','skyspf1':'skysportsf1',
            'skyspcricket':'skysportscricket','skyspnews':'skysportsnews'}.get(s,s)
@@ -273,6 +283,11 @@ def aliases(text, region, local=False):
         s=re.sub(r'^nine(?=sydney|melbourne|gem|life|go|$)','9',s)
         s=re.sub(r'^ten(?=sydney|melbourne|bold|peach|$)','10',s)
         s=s.replace('7two','72').replace('abcnews24','abcnews')
+        if s.startswith(('abc','sbs','7','9','10','nitv')):
+            s=re.sub(r'(nsw|vic)australia$',r'\1',s)
+            s=re.sub(r'nsw$', 'sydney',s)
+            s=re.sub(r'vic$', 'melbourne',s)
+            s=re.sub(r'^abctv(?=melbourne|sydney)','abc',s)
     if (len(s)>=3 and not s.isdigit() and s not in ('abc','nbc','fox','cbs','seven','nine','ten','bbc','itv','pbs')) or (region=='us' and s in ('fx','e+')):
         out.add(s)
     return out
@@ -324,10 +339,12 @@ def regional(visible, streams, winners, now):
                 for label,sids in labels[region].items():
                     if len(byname.get(label,()))!=1:continue
                     for sid in sids:
-                        if label.startswith('call:') and str(visible[sid]['category_id'])!='7':continue
+                        if label.startswith(('call:','market:')) and str(visible[sid]['category_id'])!='7':continue
                         matches[sid].update(byname[label])
                 pairs={s:next(iter(ids)) for s,ids in matches.items() if len(ids)==1}
                 data=read_programmes(path,set(pairs.values()),now,horizon_hours=HOURS)
+                stops=[(max(b for a,b,x in rows)-now).total_seconds()/3600 for rows in data.values() if rows]
+                print('WORLD_HORIZON',name,len(stops),sum(x>=168 for x in stops),round(max(stops,default=0),1),flush=True)
                 print('WORLD_FEED',name,len(byname),len(pairs),len(data),sum(min(days(rows,now))==DAY for rows in data.values()),flush=True)
                 return {s:data[k] for s,k in pairs.items() if data.get(k)}
             except Exception as e:
