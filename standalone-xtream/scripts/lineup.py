@@ -53,6 +53,22 @@ def sortable(body,c):
     if re.fullmatch(r'(?:realityshow|chuchutv|247kids)\d+',compact(clean)):rank=200
     return rank,natural(clean),natural(body)
 def compile_lineup(groups,rows):
+    # Resolve nested provider prefixes and name collisions before returning any view.
+    # Reject cycles. Never allow a second category move or loss of identity.
+    initial={x['stream_id']:x for x in rows}
+    for attempt in range(5):
+        menu,ordered,buckets=one_pass(groups,rows)
+        for x in ordered:
+            old=initial[x['stream_id']]
+            expected=destination(str(old['category_id']),parts(old['name'])[1])
+            if str(x['category_id'])!=expected:
+                raise ValueError('Unexpected category change')
+        if ordered==rows and menu==groups:
+            return menu,ordered,buckets
+        groups,rows=menu,ordered
+    raise ValueError('Unstable labels')
+
+def one_pass(groups,rows):
     g={str(x['category_id']):x for x in groups}
     byid={x['stream_id']:x for x in rows}
     if len(g)!=len(groups) or set(g)!=set(MENU) or len(byid)!=len(rows):
@@ -69,7 +85,7 @@ def compile_lineup(groups,rows):
         name=x['name']
         if c!='25':
             name=re.sub(r'\s+',' ',x['name']).strip()
-            if country and country==COUNTRY.get(c) and (c!=d or shared[key(body)]==1):
+            if country and country==COUNTRY.get(c) and not parts(body)[0] and (c!=d or shared[key(body)]==1):
                 name=re.sub(r'\s+',' ',body).strip()
             elif country:
                 name=re.sub(r'\s+',' ',body).strip()+' ('+country+')'
