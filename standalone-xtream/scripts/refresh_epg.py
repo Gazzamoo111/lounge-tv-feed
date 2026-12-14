@@ -111,6 +111,9 @@ def audit(visible, streams, previous, schedules, now, winners):
             group[2] += int(gid is not None)
             group[3] += int(gid is None and item.get('epg_channel_id') in winners)
             group[4] += int(gid is not None and stats['candidate'][gid][-1]>0)
+        nz_stats = [(nz_label(v['name']),round(sum(stats['candidate'][streams[sid]])/6048,2))
+                     for sid,v in visible.items() if str(v.get('category_id'))=='1' and sid in streams]
+        print('WEEK_NZ_AIRTIME',json.dumps(nz_stats),flush=True)
         print('WEEK_GROUPS',json.dumps(groups),flush=True)
         for source in sorted(set(v[0] for v in winners.values())):
             gids = [g for g in weights if winners[g][0]==source]
@@ -155,6 +158,59 @@ def download_events(source, wanted, cache_dir, now):
         got = read_programmes(cleaned, wanted, now, horizon_hours=HOURS)
         print('WEEK_XML_RECOVERED', source['id'], len(got), flush=True)
         return got
+
+
+def nz_label(label):
+    import unicodedata
+    name = unicodedata.normalize('NFKD', label).encode('ascii','ignore').decode().lower()
+    name = re.sub(r'^\s*nz\s*[:| -]+', '', name)
+    name = re.sub(r'\b(?:uhd|fhd|hd|sd|raw|1080p|720p|4k)\b', '', name)
+    name = re.sub('[^a-z0-9+]', '', name)
+    aliases = {'tvnz1':'tvnzone','tvnz2':'tvnztwo','tvone':'tvnzone','tv2':'tvnztwo',
+               'tv3':'three','maoritelevision':'maoritv','whakaatamaori':'maoritv'}
+    return aliases.get(name,name)
+
+
+def nz_candidate(visible, streams, now):
+    targets = defaultdict(set)
+    for sid, item in visible.items():
+        if sid in streams and str(item.get('category_id'))=='1':
+            label = nz_label(item['name'])
+            if label:
+                targets[label].add(streams[sid])
+    if not targets:
+        return {}
+    for gid, name in zip(FREEVIEW.values(),['tvnzone','tvnztwo','three','maoritv','tereo']):
+        targets[name].add(gid)
+    out = {}
+    with tempfile.TemporaryDirectory() as cache:
+        for region in ['freeview','sky']:
+            try:
+                source = dict(id=region,url='https://nzxmltv.com/'+region+'/guide-static.xml.gz')
+                path, status = fetch(source, Path(cache), refresh=True, max_mb=40)
+                if status != 'downloaded':
+                    print('WEEK_NZ_FETCH_FAILED',region,flush=True)
+                    continue
+                byname = defaultdict(set)
+                with open_guide(path) as f:
+                    for _,el in ET.iterparse(f):
+                        if el.tag=='channel':
+                            for name in el.findall('display-name'):
+                                byname[nz_label(name.text or '')].add(el.attrib['id'])
+                            el.clear()
+                        elif el.tag=='programme':
+                            break
+                pairs = {name:next(iter(byname[name])) for name in targets if len(byname[name])==1}
+                rows = read_programmes(path, set(pairs.values()), now, horizon_hours=HOURS)
+                for name, source_id in pairs.items():
+                    events = rows.get(source_id,[])
+                    for gid in targets[name]:
+                        if sum(days(events,now)) > sum(days(out.get(gid,[]),now)):
+                            out[gid] = events
+                print('WEEK_NZ_LINKS',region,json.dumps(sorted(pairs)),flush=True)
+            except Exception as error:
+                print('WEEK_NZ_UNAVAILABLE',region,type(error).__name__,flush=True)
+    return out
 
 
 def build_assets(sources, mappings, catalogue, now, load_events, *,
@@ -212,6 +268,7 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         events = dict(zip(wanted, pool.map(load, wanted)))
+    nz = nz_candidate(visible,streams,now) if probe and visible else {}
     schedules = {}
     supplement = defaultdict(int)
     visible_gids = {g for sid,g in streams.items() if visible and sid in visible}
@@ -246,6 +303,14 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
                         fresh = merged
                         supplement[donor] += 1
                         extended.add(guide_id)
+        if guide_id in nz:
+            other = merge_schedule(nz[guide_id], fresh)
+            if (sum(days(other,now)) > sum(days(fresh,now)) and
+                    all(a>=b for a,b in zip(days(other,now),days(fresh,now))) and
+                    all(a or not b for a,b in zip(best_program_quality(other,now),best_program_quality(fresh,now)))):
+                fresh = other
+                supplement['nz-verified-label'] += 1
+                extended.add(guide_id)
         schedules[guide_id] = fresh
     if probe:
         print('WEEK_EXACT_BACKFILL', json.dumps(supplement),flush=True)
