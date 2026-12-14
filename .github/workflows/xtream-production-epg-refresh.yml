@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 55a2751b2f039381bdba194204101e085f0ad824
+          ref: 3cd946cee865ee91a61936ebc2c6ad83df92320d
           persist-credentials: false
           sparse-checkout: standalone-xtream/scripts
       - uses: actions/setup-python@v5
