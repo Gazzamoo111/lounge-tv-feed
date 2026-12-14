@@ -102,4 +102,25 @@ class Feeds(unittest.TestCase):
             path.write_text('<tv><channel id="x"><display-name>Three</display-name></channel><channel id="y"><display-name>Three</display-name></channel>'+row(0,1)[2]+'</tv>')
             with patch.object(r,'fetch',return_value=(path,"downloaded")):
                 self.assertFalse(r.nz_candidate({1:dict(name='Three',category_id=1)},{1:'abc'},now))
+class International(unittest.TestCase):
+    def test_region(self):
+        self.assertEqual(r.market(dict(category_id=3),'a.us',None),'uk')
+        self.assertEqual(r.market(dict(category_id=11),'HBO.us',None),'us')
+        self.assertEqual(r.market(dict(category_id=13,name='AU: ABC Kids'),None,None),'au')
+        self.assertIsNone(r.market(dict(category_id=11,name='Cinema'),None,None))
+    def test_variants(self):
+        self.assertEqual(r.simplify('UK | Sky Sports F1 HD'),'skysportsf1')
+        self.assertNotEqual(r.simplify('Film4 +1'),r.simplify('Film4'))
+        self.assertNotEqual(r.simplify('HBO West'),r.simplify('HBO East'))
+    def test_backfill(self):
+        self.assertEqual(r.days(r.improve([row(-1,3),row(4,5)], [row(3,4),row(5,168)],now),now),[86400]*7)
+        self.assertEqual(r.improve([row(0,1)], [row(.5,1.5)],now),[row(0,1)])
+    def test_ambiguous_display_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/'guide'
+            p.write_text('<tv><channel id="x"><display-name>Sky News</display-name></channel><channel id="y"><display-name>Sky News</display-name></channel>'+row(0,1)[2]+'</tv>')
+            with patch.object(r,'fetch',return_value=(p,'downloaded')),patch.object(r,'REGIONAL_FEEDS',{'uk-fixture':'unused'}):
+                data=r.regional({1:dict(category_id=3,name='Sky News')},{},{},now)
+                self.assertEqual(data,{'uk-fixture':{}})
+
 if __name__=='__main__':unittest.main()
