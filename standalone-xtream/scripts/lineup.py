@@ -58,6 +58,8 @@ def compile_lineup(groups,rows):
     if len(g)!=len(groups) or set(g)!=set(MENU) or len(byid)!=len(rows):
         raise ValueError('Catalogue structure changed')
     menu=[dict(g[c],category_name=name) for c,name in MENU.items()]
+    # Country suffixes disambiguate shared brands in the all-channels view.
+    shared=Counter(key(parts(x['name'])[1]) for x in rows)
     buckets=defaultdict(list)
     for x in rows:
         c=str(x['category_id'])
@@ -67,7 +69,7 @@ def compile_lineup(groups,rows):
         name=x['name']
         if c!='25':
             name=re.sub(r'\s+',' ',x['name']).strip()
-            if country and country==COUNTRY.get(c):
+            if country and country==COUNTRY.get(c) and (c!=d or shared[key(body)]==1):
                 name=re.sub(r'\s+',' ',body).strip()
             elif country:
                 name=re.sub(r'\s+',' ',body).strip()+' ('+country+')'
@@ -81,7 +83,7 @@ def compile_lineup(groups,rows):
             collisions=Counter(key(x['name']) for x in items)
             for x in items:
                 if collisions[key(x['name'])]>1:x['name']=byid[x['stream_id']]['name']
-            items.sort(key=lambda x:sortable(parts(byid[x['stream_id']]['name'])[1],c))
+            items.sort(key=lambda x:sortable(x['name'],c))
         ordered.extend(items)
     if Counter(x['stream_id'] for x in ordered)!=Counter(x['stream_id'] for x in rows):
         raise ValueError('Stream membership changed')
@@ -95,8 +97,13 @@ def compile_lineup(groups,rows):
 
 def inspect(groups,rows):
     menu,ordered,buckets=compile_lineup(groups,rows)
+    again=compile_lineup(menu,ordered)
+    if again[:2]!=(menu,ordered):
+        print('LINE_DRIFT',sum(a!=b for a,b in zip(ordered,again[1])))
+        raise ValueError('Second pass changed guide')
     old={x['stream_id']:x for x in rows}
     moves=Counter((str(old[x['stream_id']]['category_id']),str(x['category_id'])) for x in ordered if old[x['stream_id']]['category_id']!=x['category_id'])
+    print('LINE_REPEAT',len(ordered)-len({key(x['name'].strip()) for x in ordered}))
     print('LINE_MOVES',sorted(moves.items()))
     print('LINE_TOTAL',len(rows),len(ordered),'renamed',sum(old[x['stream_id']]['name']!=x['name'] for x in ordered))
     for c in MENU:
@@ -114,7 +121,7 @@ def inspect(groups,rows):
         rebuilt=[x for c in MENU for x in write('live_'+c+'.json',buckets[c])]
         if rebuilt!=write('live_all.json',ordered) or rollback!=[groups,rows]:
             raise ValueError('Round trip failed')
-        print('LINE_CHECKS views=26 rollback=pass protected=pass events=pass')
+        print('LINE_CHECKS views=26 rollback=pass protected=pass events=pass repeat=pass')
 
 def main():
     import boto3
