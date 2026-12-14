@@ -71,10 +71,58 @@ def days(rows, now):
     return result
 
 
+def coverage48(visible, streams, data, now):
+    """Count each stream once. Require full intervals, including the current programme."""
+    cache = {}
+    groups = defaultdict(lambda: [0]*11)
+    for sid, channel in visible.items():
+        gid = streams.get(sid)
+        cat = str(channel.get('category_id'))
+        if gid not in cache:
+            rows = data.get(gid, []) if gid else []
+            first, second = days(rows, now)[:2]
+            current, upcoming = best_program_quality(rows, now)
+            total = first + second
+            ordered = sorted((a,b) for a,b,_ in rows if b>now and a<now+timedelta(hours=48))
+            contiguous = now
+            for a,b in ordered:
+                if a>contiguous:break
+                contiguous = max(contiguous,b)
+            next_ok = any(a<=now and b<contiguous for a,b in ordered)
+            full = contiguous >= now+timedelta(hours=48)
+            cache[gid]=[1,int(bool(gid)),int(current),int(next_ok),int(first==DAY),
+                        int(full),int(bool(total) and not full),int(not total),total,first,
+                        int(contiguous>=now+timedelta(hours=6))]
+        keys=['all',cat]
+        if gid:keys.append('mapped')
+        if cat in ('1','2','3','4','5','6','7','8','11','13','14','15','16'):
+            keys.append('linear')
+        for key in keys:
+            groups[key]=[a+b for a,b in zip(groups[key],cache[gid])]
+    return groups
+
+
+def check48(values):
+    issues=[]
+    for key in ['mapped','linear']:
+        n,m,cur,nxt,first,full,part,empty,seconds,d1,six = values.get(key,[0]*11)
+        if not n or m!=n:issues.append(key+' inventory')
+        if not n or min(cur,nxt)<n:issues.append(key+' now/next')
+        if not n or d1*100<n*DAY*99:issues.append(key+' 24h')
+        if not n or seconds*100<n*2*DAY*98 or full*100<n*98:issues.append(key+' 48h')
+    return issues
+
+
 def audit(visible, streams, previous, schedules, now, winners):
     from collections import Counter
     weights = Counter(streams[sid] for sid in visible if sid in streams)
     stats = {}
+    inventory = visible if isinstance(visible, dict) else dict.fromkeys(visible,{})
+    active48 = coverage48(inventory,streams,previous,now)
+    test48 = coverage48(inventory,streams,schedules,now)
+    if isinstance(visible, dict): print('CORE_ACTIVE',json.dumps(active48),flush=True)
+    if isinstance(visible, dict): print('CORE_TEST',json.dumps(test48),flush=True)
+    if isinstance(visible, dict): print('CORE_HOLD',json.dumps(dict(checks=check48(test48))),flush=True)
     for label, data in [('active', previous), ('candidate', schedules)]:
         totals = [0]*7
         complete = [0]*7
@@ -355,11 +403,14 @@ def regional(visible, streams, winners, now):
 
 
 def improve(primary,other,now):
-    combo=merge_schedule(primary,other)
-    a,b=days(combo,now),days(other,now)
-    if (sum(b)>sum(a) and all(x>=y for x,y in zip(b,a)) and
-        all(x or not y for x,y in zip(best_program_quality(other,now),best_program_quality(combo,now)))):
-        return other
+    combo = merge_schedule(primary,other)
+    swapped = merge_schedule(other,primary)
+    a, b = days(combo,now),days(swapped,now)
+    def score(x):
+        return (sum(x[:2]), x[0], sum(x))
+    if (score(b)>score(a) and all(x>=y for x,y in zip(b,a)) and
+        all(x or not y for x,y in zip(best_program_quality(swapped,now),best_program_quality(combo,now)))):
+        return swapped
     return combo
 
 
@@ -468,7 +519,7 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
             old = previous.get(guide_id, [])
             fresh = merge_schedule(fresh, old)
             if any(a>b for a,b in zip(days(old, now),days(fresh, now))):
-                fresh = old
+                fresh = merge_schedule(old, fresh)
             old_quality = best_program_quality(old, now)
             new_quality = best_program_quality(fresh, now)
             # A source outage or narrower horizon must not displace usable live data.
@@ -476,7 +527,7 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
             old_end = max((stop for _, stop, _ in old), default=now)
             if (any(before and not after for before, after in zip(old_quality, new_quality))
                     or new_quality == old_quality and fresh_end < old_end):
-                fresh = old
+                fresh = merge_schedule(old, fresh)
             elif fresh_end > old_end and any(new_quality):
                 extended.add(guide_id)
         if probe and guide_id in visible_gids and guide_id not in FREEVIEW.values():
@@ -487,7 +538,7 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
                     alt = events[donor].get(key)
                     if not alt:
                         continue
-                    merged = merge_schedule(fresh, alt)
+                    merged = improve(fresh, alt, now)
                     if sum(days(merged, now)) > sum(days(fresh, now)):
                         fresh = merged
                         supplement[donor] += 1
@@ -690,8 +741,8 @@ def remove_old_scheduled_assets(client, bucket, now, active, previous, active_et
 
 
 def publish(client, now, bucket=BUCKET, *, recover=False, dry_run=False, maintenance=False):
-    if os.environ.get('LTV_WEEK_AUDIT') and not dry_run:
-        raise RuntimeError('QA is read only')
+    if not dry_run:
+        raise RuntimeError('48-hour audit build is read only')
     current, etag, assets, count = compile_current(client, now, bucket, recover=recover, maintenance=maintenance)
     catalogue_release = current['release']
     epg_release = current.get('epg_release', catalogue_release)
