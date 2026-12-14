@@ -50,4 +50,41 @@ class Week(unittest.TestCase):
         self.assertEqual(count,2848*2+192)
         self.assertEqual(len(ET.fromstring(gzip.decompress(assets['epg/guide.xml.gz'])).findall('programme')),count)
         self.assertEqual(len(json.loads(gzip.decompress(assets['epg/short/0.json']))['epg_listings']),60)
+from refresh_epg import clean_xml
+class Feeds(unittest.TestCase):
+    def test_xml(self):
+        self.assertEqual(clean_xml(b'A & B &amp; C &#x2F; \x00'),b'A &amp; B &amp; C &#x2F; ')
+    def test_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/'bad.gz'
+            xml='<tv>'+row(0,1,'R&B')[2]+'</tv>'
+            with patch.object(r,'fetch',return_value=(path,'downloaded')):
+                path.write_bytes(gzip.compress(xml.encode()))
+                data=r.download_events(dict(id='x',url='https://example.org'),{'x'},temp,now)
+                self.assertEqual(ET.fromstring(data['x'][0][2]).findtext('title'),'R&B')
+                path.write_bytes(gzip.compress(xml[:-5].encode()))
+                with self.assertRaises(ET.ParseError):
+                    r.download_events(dict(id='x',url='https://example.org'),{'x'},temp,now)
+    def test_sample_catalogue(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        output=StringIO()
+        catalogue=[{} for _ in range(14717)]
+        mappings=[]
+        for i in range(3235):
+            gid=str(i%2849)+'.nz'
+            catalogue[i]=dict(epg_channel_id=gid,stream_id=i)
+            mappings.append(dict(playlist_index=i,matched_tvg_id=gid,source='source',source_id=gid,channel_name='Demo'))
+        events={str(i)+'.nz':[row(-1,1),row(1,3)] for i in range(2849)}
+        visible={0:catalogue[0],1:catalogue[1]}
+        def feed(src,keys):
+            if src['id']=='source':
+                return events
+            return {'0.nz':[row(2,4),row(4,9)],'1.au':[row(4,9)]}
+        with patch.dict(r.os.environ,LTV_WEEK_AUDIT='1'),redirect_stdout(output):
+            assets,count=r.build_assets([dict(id='source')],mappings,catalogue,now,feed,visible=visible)
+        self.assertEqual(count,2849*2+1)
+        self.assertIn('WEEK_EXACT_BACKFILL',output.getvalue())
+        assets,count=r.build_assets([dict(id='source')],mappings,catalogue,now,feed,visible=visible)
+        self.assertEqual(count,2849*2)
 if __name__=='__main__':unittest.main()
