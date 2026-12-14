@@ -169,9 +169,14 @@ def transform(assets):
         first,n=re.subn(rb'group-title="[^"]*"',lambda _:b'group-title="'+group+b'"',first)
         require(n==1,'Missing playlist category')
         first=re.sub(rb'tvg-name="[^"]*"',lambda _:b'tvg-name="'+attr+b'"',first)
-        m=re.match(rb'^#EXTINF:[^ ]+(?: +[\w-]+="[^"]*")* *,',first)
-        require(m,'Unexpected playlist header')
-        return first[:m.end()]+title+(b'\r' if first.endswith(b'\r') else b'')+sep+rest
+        # Locate the first delimiter outside quoted XMLTV attributes.
+        quoted=False
+        for i,ch in enumerate(first):
+            if ch==34:quoted=not quoted
+            if ch==44 and not quoted:
+                require(b'group-title="' in first[:i],'Unexpected attribute order')
+                return first[:i+1]+title+(b'\r' if first.endswith(b'\r') else b'')+sep+rest
+        raise sync.SyncError('No playlist label delimiter')
     output[sync.PLAYLIST]=header+b''.join(block(x) for x in ordered)
     require(output.keys()==assets.keys(),'Asset inventory differs')
     sync.run_builder(output,baselineOnly=True)
