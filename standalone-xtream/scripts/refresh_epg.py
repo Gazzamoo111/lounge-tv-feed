@@ -224,12 +224,11 @@ REGIONS={'2':'au','3':'uk','4':'uk','5':'us','6':'us','7':'us'}
 REGIONAL_FEEDS={
     'au-syd':'https://xmltv.net/xml_files/Sydney.xml',
     'au-mel':'https://xmltv.net/xml_files/Melbourne.xml',
-    'au-globe':'https://raw.githubusercontent.com/globetvapp/epg/main/Australia/australia1.xml',
+    'us-merged':'https://vcicio.github.io/US-EPG/merged_epg.xml.gz',
     'au-db':'https://github.com/Debe2025/global-tv-schedule-grabber/raw/main/epg_db/Australia/guide.xml',
     'au-sydney':'https://i.mjh.nz/au/Sydney/epg.xml.gz',
     'uk-sky':'https://raw.githubusercontent.com/Permanently/sky-epg-xmltv/main/guides/london_hd.xml',
     'uk-free':'https://raw.githubusercontent.com/dp247/Freeview-EPG/master/epg.xml',
-    'uk-db':'https://github.com/Debe2025/global-tv-schedule-grabber/raw/main/epg_db/Unitedkingdom/guide.xml',
     'uk-share':'https://epgshare01.online/epgshare01/epg_ripper_UK1.xml.gz',
     'us-db':'https://github.com/Debe2025/global-tv-schedule-grabber/raw/main/epg_db/Usa/guide.xml',
     'us-sport':'https://epgshare01.online/epgshare01/epg_ripper_US_SPORTS1.xml.gz',
@@ -251,6 +250,34 @@ def market(item, gid, key):
         m=re.search(r'(?:\.(uk|gb|us|au)$|^(gb|uk|us|usa|au|aus)\s*[:|\-])',str(label),re.I)
         if m:return {'gb':'uk','usa':'us','aus':'au'}.get((m[1] or m[2]).lower(),(m[1] or m[2]).lower())
 
+def aliases(text, region, local=False):
+    s=simplify(text)
+    out=set()
+    if region=='us':
+        if local:
+            for call in re.findall(r'(?<![A-Z0-9])([KW][A-Z]{2,3})(?:-TV|-DT)?(?![A-Z0-9])',text.upper()):
+                if call not in {'WEST','KIDS','WGN','WILD','WWE'}:
+                    out.add('call:'+call)
+        s=re.sub(r'^tv(?=espn|foxsports|disney|nbc|cbs|abc|tnt|nfl|hbo|showtime)', '',s)
+    if region=='uk':
+        s=re.sub(r'^(?:nowtv|prime)(?=sky|tntsports|eurosport)', '',s)
+        s=re.sub(r'^(?:bbcone|bbc1)(?=london$)','bbc1',s)
+        s=re.sub(r'^(?:bbctwo)(?=england$|$)','bbc2',s)
+        s={'bbcthree':'bbc3','bbcfour':'bbc4','channel5':'5uk','skyspmainevent':'skysportsmainevent',
+           'skyspfootball':'skysportsfootball','skysppremierleague':'skysportspremierleague',
+           'skyspgolf':'skysportsgolf','skyspaction':'skysportsaction','skyspf1':'skysportsf1',
+           'skyspcricket':'skysportscricket','skyspnews':'skysportsnews'}.get(s,s)
+    if region=='au':
+        s=re.sub(r'^channel(7|9|10)',r'\1',s)
+        s=re.sub(r'^seven(?=sydney|melbourne|mate|flix|two|$)','7',s)
+        s=re.sub(r'^nine(?=sydney|melbourne|gem|life|go|$)','9',s)
+        s=re.sub(r'^ten(?=sydney|melbourne|bold|peach|$)','10',s)
+        s=s.replace('7two','72').replace('abcnews24','abcnews')
+    if (len(s)>=3 and not s.isdigit() and s not in ('abc','nbc','fox','cbs','seven','nine','ten','bbc','itv','pbs')) or (region=='us' and s in ('fx','e+')):
+        out.add(s)
+    return out
+
+
 def regional(visible, streams, winners, now):
     from collections import Counter
     labels=defaultdict(lambda:defaultdict(set))
@@ -264,8 +291,8 @@ def regional(visible, streams, winners, now):
         for token in [item['name'],gid,key,item.get('epg_channel_id')]:
             if not token:continue
             if token!=item['name'] and not re.search(r'\.(?:uk|gb|au|us)$',token,re.I):continue
-            label=simplify(re.sub(r'\.(uk|us|au|gb)$','',token,flags=re.I))
-            if len(label)>=3 and not label.isdigit() and label not in ('abc','nbc','fox','cbs','seven','nine','ten','bbc','itv','pbs'):
+            raw=re.sub(r'\.(uk|us|au|gb)$','',token,flags=re.I)
+            for label in aliases(raw,region,cat=='7'):
                 labels[region][label].add(sid)
     if not labels:return {}
     def one(name):
@@ -284,13 +311,21 @@ def regional(visible, streams, winners, now):
                         cid=el.get('id','')
                         for title in [e.text for e in el.findall('display-name')]+[re.sub(r'\.(uk|us|au|gb)$','',cid,flags=re.I)]:
                             if not title:continue
-                            label=simplify(title)
-                            if label:byname[label].add(cid)
+                            for label in aliases(title,region,True):
+                                byname[label].add(cid)
+                            if name in ('au-syd','au-mel','au-sydney'):
+                                location='melbourne' if name=='au-mel' else 'sydney'
+                                for label in aliases(title+location,'au'):
+                                    byname[label].add(cid)
                         el.clear()
                 matches=defaultdict(set)
+                if name in ('au-syd','uk-sky','us-local','us-guide'):
+                    print('WORLD_HINT',name,json.dumps([x[:26] for x in byname if x.startswith(('sky','espn','bbc','fox','abc','7','9','10','w','k','sbs'))][:32]),flush=True)
                 for label,sids in labels[region].items():
                     if len(byname.get(label,()))!=1:continue
-                    for sid in sids:matches[sid].update(byname[label])
+                    for sid in sids:
+                        if label.startswith('call:') and str(visible[sid]['category_id'])!='7':continue
+                        matches[sid].update(byname[label])
                 pairs={s:next(iter(ids)) for s,ids in matches.items() if len(ids)==1}
                 data=read_programmes(path,set(pairs.values()),now,horizon_hours=HOURS)
                 print('WORLD_FEED',name,len(byname),len(pairs),len(data),sum(min(days(rows,now))==DAY for rows in data.values()),flush=True)
