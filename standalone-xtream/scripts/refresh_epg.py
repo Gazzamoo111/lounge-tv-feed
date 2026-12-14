@@ -341,9 +341,55 @@ def aliases(text, region, local=False):
     return out
 
 
+def bridge(primary, donor, now):
+    """Use whole programmes across a gap only if both cutovers are clean."""
+    ordered = sorted(primary, key=lambda x:x[:2])
+    end = now + timedelta(hours=48)
+    if not ordered or min(days(ordered, now)[:2]) == DAY:
+        return primary
+    runs = []
+    for entry in sorted(donor, key=lambda x:x[:2]):
+        if not runs or runs[-1][-1][1] != entry[0]:
+            runs.append([])
+        runs[-1].append(entry)
+    for run in runs:
+        if run[-1][1]<=now or run[0][0]>=end:
+            continue
+        starts = {a for a,b,_ in ordered}
+        stops = {b for a,b,_ in ordered}
+        left = next((i for i,(a,b,_) in enumerate(run)
+                     if a<=ordered[0][0] or a in stops or a in starts),None)
+        right = next((i for i in reversed(range(len(run)))
+                      if run[i][1]>=ordered[-1][1] or run[i][1] in starts or run[i][1] in stops),None)
+        if left is None or right is None or left>right:
+            continue
+        lo,hi = run[left][0],run[right][1]
+        old = [x for x in ordered if x[0]<hi and x[1]>lo]
+        if any(a<lo or b>hi for a,b,_ in old):
+            continue
+        new = run[left:right+1]
+        # Reject a replacement when matching slots disagree about the show.
+        titles = {(a,b):simplify(ET.fromstring(x).findtext('title') or '') for a,b,x in old}
+        if any((a,b) in titles and titles[a,b]!=simplify(ET.fromstring(x).findtext('title') or '') for a,b,x in new):
+            continue
+        result = [x for x in ordered if x[1]<=lo] + new + [x for x in ordered if x[0]>=hi]
+        if (sum(days(result,now)[:2])>sum(days(ordered,now)[:2]) and
+            all(x or not y for x,y in zip(best_program_quality(result,now),best_program_quality(ordered,now)))):
+            ordered=result
+    return ordered
+
+
 def extra_labels(title, region):
     raw = re.sub(r'\.(?:gb|uk|us|au)$','',title,flags=re.I)
     name = re.sub(r'(?<=[a-z0-9])(?:[uf]?hd|1080p|720p)$','',simplify(raw))
+    name = re.sub(r'(?:hevc|h265|h264)$','',name)
+    if region=='au':
+        name = re.sub(r'^9now(?=9(?:gem|go|life|rush))','',name)
+    if region=='us':
+        name = re.sub(r'^tv(?=aande|comedytv|destinationamerica|freeform|fxx|logo|newsnation|starttv|tbs|trutv|tvland|ovation|own|cowboychannel|outdoorchannel|pursuitchannel|fandueltv|nesnplus|starzencore|babyfirst|teennick|cookingchannel|travelchannel|wetv)','',name)
+        name = {'thecowboychannel':'cowboychannel','reelzchannel':'reelz','americanheroeschannel':'americaheroes','thedesignnetwork':'designnetwork','dabltv':'dabl','babyfirsttv':'babyfirst','primespeedsport1':'speedsport1','turnerclassicmovieswest':'tcmwest'}.get(name,name)
+    if region=='uk':
+        name = {'skypremiere+1':'skycinemapremiere+1','nowtvskyaction':'skycinemaaction','skysppl':'skysportspremierleague','skysportspl':'skysportspremierleague','skysppremierleague':'skysportspremierleague','skyspremierleague':'skysportspremierleague','nationalgeo':'nationalgeographic','natgeowild':'nationalgeographicwild','natgeo+1':'nationalgeographic+1','tvnatgeowild':'nationalgeographicwild','comedycentxtra+1':'comedycentralextra+1','greattvchannel+1':'greattv+1','crimeandinvestigation+1':'crimeinvestigation+1'}.get(name,name)
     name = re.sub(r'^(?:nowtv|prime|tv)(?=sky|tntsports|espn|discovery|nickelodeon|foxsports|disney|natgeo|cartoonnetwork)', '', name)
     if region=='us':
         name={'foxsports1':'fs1','foxsports2':'fs2','nationalgeographic':'natgeo','nationalgeographicwild':'natgeowild','espnnews':'espnews','discoverychannel':'discovery','bigtennetwork':'btn','turnerclassicmovies':'tcm'}.get(name,name)
@@ -367,6 +413,7 @@ def regional(visible, streams, winners, now):
             if token!=item['name'] and not re.search(r'\.(?:uk|gb|au|us)$',token,re.I):continue
             raw=re.sub(r'\.(uk|us|au|gb)$','',token,flags=re.I)
             if gid and cat!='7':
+                if region=='uk' and simplify(item['name']).startswith(('nowhk','astro','bein','supersport','premiersports1ireland','premiersports2ireland')):continue
                 for label in extra_labels(raw,region):
                     extra[region][label].add(sid)
             for label in aliases(raw,region,cat=='7'):
@@ -395,6 +442,9 @@ def regional(visible, streams, winners, now):
                                 byname[label].add(cid)
                             if name in ('au-syd','au-mel','au-sydney'):
                                 location='melbourne' if name=='au-mel' else 'sydney'
+                                if not re.search('sydney|melbourne|nsw|vic$',simplify(title)):
+                                    for label in extra_labels(title+location,'au'):
+                                        alt[label].add(cid)
                                 for label in aliases(title+location,'au'):
                                     byname[label].add(cid)
                         el.clear()
@@ -410,8 +460,8 @@ def regional(visible, streams, winners, now):
                 other=defaultdict(set)
                 for label,sids in extra[region].items():
                     for sid in sids:
-                        if sid not in matches:other[sid].update(alt.get(label,()))
-                pairs.update({('extra',sid):next(iter(ids)) for sid,ids in other.items() if len(ids)==1})
+                        if len(matches.get(sid,()))<=1:other[sid].update(alt.get(label,()))
+                pairs.update({('extra',sid):next(iter(ids)) for sid,ids in other.items() if len(ids)==1 and not matches.get(sid)})
                 data=read_programmes(path,set(pairs.values()),now,horizon_hours=HOURS)
                 stops=[(max(b for a,b,x in rows)-now).total_seconds()/3600 for rows in data.values() if rows]
                 print('WORLD_HORIZON',name,len(stops),sum(x>=168 for x in stops),round(max(stops,default=0),1),flush=True)
@@ -462,16 +512,17 @@ def add_regional(visible,streams,winners,previous,schedules,now,extended):
                 print('MATCH_GAIN',name,simplify(visible[sid]['name'])[:28],flush=True)
                 schedules[gid]=better
                 extended.add(gid)
-    gaps=defaultdict(set)
-    for sid,item in visible.items():
-        c=str(item.get('category_id'))
-        if c not in '2 3 4 5 6 8 11 13 14'.split():continue
-        gid=streams.get(sid)
-        total=sum(days(schedules.get(gid,[]),now)[:2])
-        if total<2*DAY:
-            key=winners.get(gid,('',None))[1]
-            gaps[c].add((market(item,gid,key) or '?')+('~' if total else '-' if gid else '!')+simplify(item['name'])[:26])
-    for c,v in gaps.items():print('MATCH_GAPS',c,','.join(sorted(v)),flush=True)
+    for name,results in feeds.items():
+        for token,rows in results.items():
+            sid=token[1] if isinstance(token,tuple) else token
+            gid=streams.get(sid)
+            if not gid or gid in FREEVIEW.values():continue
+            old=schedules[gid]
+            better=bridge(old,rows,now)
+            if sum(days(better,now)[:2])>sum(days(old,now)[:2]):
+                print('MATCH_BRIDGE',name,simplify(visible[sid]['name'])[:28],flush=True)
+                schedules[gid]=better
+                extended.add(gid)
     print('WORLD_GAINS' ,json.dumps(used),flush=True)
     groups=defaultdict(lambda:[0]*9)
     examples=defaultdict(list)
