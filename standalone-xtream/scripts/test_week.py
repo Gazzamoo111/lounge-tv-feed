@@ -72,15 +72,15 @@ class Feeds(unittest.TestCase):
         catalogue=[{} for _ in range(14717)]
         mappings=[]
         for i in range(3235):
-            gid=str(i%2849)+'.nz'
+            gid='Test'+str(i%2849)+'.nz'
             catalogue[i]=dict(epg_channel_id=gid,stream_id=i)
             mappings.append(dict(playlist_index=i,matched_tvg_id=gid,source='source',source_id=gid,channel_name='Demo'))
-        events={str(i)+'.nz':[row(-1,1),row(1,3)] for i in range(2849)}
+        events={'Test'+str(i)+'.nz':[row(-1,1),row(1,3)] for i in range(2849)}
         visible={0:catalogue[0],1:catalogue[1]}
         def feed(src,keys):
             if src['id']=='source':
                 return events
-            return {'0.nz':[row(2,4),row(4,9)],'1.au':[row(4,9)]}
+            return {'Test0.nz':[row(2,4),row(4,9)],'Test1.au':[row(4,9)]}
         with patch.dict(r.os.environ,LTV_WEEK_AUDIT='1'),redirect_stdout(output):
             assets,count=r.build_assets([dict(id='source')],mappings,catalogue,now,feed,visible=visible)
         self.assertEqual(count,2849*2+1)
