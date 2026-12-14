@@ -17,7 +17,7 @@ MENU = {
     '22':'24/7 Streaming', '23':'24/7 Kids & Cartoons', '25':'Live Events & PPV'
 }
 ICONS='🇳🇿 🇦🇺 🌍 🇬🇧 🇺🇸 🎬 🧸 🇬🇧 🇺🇸 🔎 📡 🎵 📺 📲 🎟️ 🌿 🎄 🍿 📺 😄 🎭 🎞️ 🧩 🏆'.split()
-MENU={k:icon+' '+v for (k,v),icon in zip(MENU.items(),ICONS,strict=True)}
+MENU={k:icon+' '+v.replace(' & ', ' and ') for (k,v),icon in zip(MENU.items(),ICONS,strict=True)}
 PRIORITY={
     '1':['tvnz 1','tvnz one','tv one','tvnz 2','tvnz two','tv 2','three','tv3','bravo','whakaata maori','maori tv','te reo','duke','tvnz duke','sky open','sky sport'],
     '2':['abc sydney','abc melbourne','abc tv','sbs','channel 7','seven','channel 9','nine','channel 10','ten','fox sports'],
@@ -146,6 +146,9 @@ def transform(assets):
     groups,rows=[json.loads(assets[k]) for k in (sync.CATEGORIES,sync.LIVE)]
     inspect(groups,rows)
     menu,ordered,buckets=compile_lineup(groups,rows)
+    # The previously published menu differs only in ampersand labels. Never reorder or rename its streams during this repair.
+    if [str(g['category_id']) for g in groups] == list(MENU) and all(g['category_name'].replace(' & ', ' and ') == MENU[str(g['category_id'])] for g in groups):
+        require(ordered==rows,'Label-only repair would change stream rows or order')
     require(len(rows)>=12000 and len(buckets['1'])>=24 and len(menu)==24,'Unexpected inventory')
     marker=json.loads(assets[cleanup.MARKER])
     require(marker['categories_sha256']==sync.sha(assets[sync.CATEGORIES]),'Unknown category revision')
