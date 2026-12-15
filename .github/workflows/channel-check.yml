@@ -1,9 +1,15 @@
 name: Read-only guide and channel checks
 on:
   workflow_dispatch:
-  push:
-    branches: [qa/channel-acceptance-1612]
-    paths: ['scripts/channel_health.py','.github/workflows/channel-check.yml']
+    inputs:
+      playback:
+        type: boolean
+        default: false
+        description: 'Test provider video serially, including a 65-second NZ stream. Uses one connection.'
+      inventory:
+        type: boolean
+        default: false
+        description: 'Inspect the live daily sync without publishing changes.'
 permissions:
   contents: read
 concurrency:
@@ -22,10 +28,17 @@ jobs:
         with:
           node-version: '24'
       - run: pip install boto3==1.42.78 cryptography==46.0.3
-      - run: command -v ffmpeg || (sudo apt-get -qq update && sudo apt-get -qq install ffmpeg)
+      - if: inputs.playback
+        run: command -v ffmpeg || (sudo apt-get -qq update && sudo apt-get -qq install ffmpeg)
       - run: |
-          python scripts/channel_health.py --probe
-          python scripts/catalogue-sync.py --target production --mode daily --operation inspect
+          if [ "${{ inputs.playback }}" = true ]; then
+            python scripts/channel_health.py --probe
+          else
+            python scripts/channel_health.py
+          fi
+          if [ "${{ inputs.inventory }}" = true ]; then
+            python scripts/catalogue-sync.py --target production --mode daily --operation inspect
+          fi
         env:
           R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
