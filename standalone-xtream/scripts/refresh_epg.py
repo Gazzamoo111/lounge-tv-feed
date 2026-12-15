@@ -31,6 +31,50 @@ FREEVIEW_SOURCE = {
 }
 
 
+from epg_compiler import open_guide
+DAY=86400
+HOURS=72
+def merge_schedule(fresh, old):
+    """Fresh corrections win. Reuse complete non-conflicting previous programmes only."""
+    from bisect import bisect_left
+    if not fresh:
+        return old
+    fresh = sorted(fresh, key=lambda x: x[:2])
+    starts, ends = [], []
+    for a, b, _ in fresh:
+        starts.append(a)
+        ends.append(max(b, ends[-1]) if ends else b)
+    kept = []
+    for a, b, xml in old:
+        index = bisect_left(starts, b)
+        if not index or ends[index-1] <= a:
+            kept.append((a, b, xml))
+    return fresh + kept
+
+
+def days(rows, now):
+    """Union of covered seconds per rolling UTC day. Never double-count overlaps."""
+    result = [0]*7
+    cursor = 0
+    for start, stop, _ in sorted(rows, key=lambda r: r[0]):
+        a = max(cursor, int((start-now).total_seconds()))
+        b = min(7*DAY, int((stop-now).total_seconds()))
+        if a >= b:
+            continue
+        cursor = b
+        while a < b:
+            i = a // DAY
+            end = min(b, (i+1)*DAY)
+            result[i] += end-a
+            a = end
+    return result
+
+
+def clean_xml(line):
+    line = re.sub(rb'[\x00-\x08\x0b\x0c\x0e-\x1f]', b'', line)
+    return re.sub(rb'&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)', b'&amp;', line)
+
+
 def download_events(source, wanted, cache_dir, now):
     if not re.fullmatch(r'[a-zA-Z0-9_-]+', source['id']) or urlsplit(source['url']).scheme != 'https':
         raise ValueError('Invalid approved source configuration')
@@ -38,7 +82,29 @@ def download_events(source, wanted, cache_dir, now):
     path, status = fetch(source, cache_dir, refresh=True, max_mb=cap_mb)
     if path is None or status != 'downloaded':
         raise RuntimeError(f"Guide source unavailable: {source['id']}")
-    return read_programmes(path, wanted, now)
+    try:
+        return read_programmes(path, wanted, now, horizon_hours=HOURS)
+    except ET.ParseError as error:
+        print('WEEK_XML_ERROR', source['id'], error.code, error.position, flush=True)
+        with open_guide(path) as handle:
+            head = handle.read(4096).lower()
+            print('WEEK_FORMAT', source['id'], 'xmltv' if b'<tv' in head else
+                  'html' if b'<html' in head or b'<!doctype html' in head else 'other', flush=True)
+        if error.code != 4 or b'<tv' not in head:
+            raise
+        # Only repair bare ampersands and invalid XML 1.0 control characters.
+        # Require a complete new parse. Never recover partial or truncated XML.
+        cleaned = path.with_suffix('.clean')
+        size = 0
+        with open_guide(path) as body, cleaned.open('wb') as out:
+            for line in body:
+                size += len(line)
+                if size > cap_mb * 1024 * 1024 * 10:
+                    raise RuntimeError('Expanded XML exceeds limit')
+                out.write(clean_xml(line))
+        got = read_programmes(cleaned, wanted, now, horizon_hours=HOURS)
+        print('WEEK_XML_RECOVERED', source['id'], len(got), flush=True)
+        return got
 
 
 def build_assets(sources, mappings, catalogue, now, load_events, *,
@@ -65,6 +131,10 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
     if (len(catalogue), len(streams), len(winners)) != (14_717 + extra, 3_235 + extra, 2_849 + extra):
         raise ValueError('Approved catalogue or mapping count changed')
 
+    eligible = {gid for sid,gid in streams.items() if maintenance and visible and sid in visible
+                and re.fullmatch(r'[A-Za-z0-9_.+:-]{2,100}\.(?:us|uk|gb|nz|au)',winners[gid][1],re.I)}
+    for ids in wanted.values():
+        ids.update(winners[gid][1] for gid in eligible)
     def load(ident):
         try:
             return load_events(indexed[ident], wanted[ident])
@@ -76,12 +146,18 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         events = dict(zip(wanted, pool.map(load, wanted)))
+    filled = set()
     schedules = {}
     extended = set()
     for guide_id, (source, ident) in winners.items():
         fresh = events[source].get(ident, [])
         if previous is not None:
             old = previous.get(guide_id, [])
+            if maintenance:
+                raw = fresh
+                fresh = merge_schedule(raw,old)
+                if any(x<y for x,y in zip(days(fresh,now),days(old,now))):
+                    fresh = merge_schedule(old,raw)
             old_quality = best_program_quality(old, now)
             new_quality = best_program_quality(fresh, now)
             # A source outage or narrower horizon must not displace usable live data.
@@ -92,7 +168,23 @@ def build_assets(sources, mappings, catalogue, now, load_events, *,
                 fresh = old
             elif fresh_end > old_end and any(new_quality):
                 extended.add(guide_id)
+            if guide_id in eligible:
+                for donor in sorted(events):
+                    alt=events[donor].get(ident)
+                    if donor != source and alt:
+                        candidate=merge_schedule(fresh,alt)
+                        if sum(days(candidate,now)[:2])>sum(days(fresh,now)[:2]):
+                            fresh=candidate
+                            filled.add(guide_id)
+            if sum(days(fresh,now)[:2])>sum(days(old,now)[:2]):
+                extended.add(guide_id)
         schedules[guide_id] = fresh
+    if maintenance:
+        gids=[gid for sid,gid in streams.items() if sid in visible]
+        def hours48(table):
+            spans=[sum(days(table.get(gid,[]),now)[:2]) for gid in gids]
+            return [len(spans), spans.count(172800), round(sum(spans)/1728/max(1,len(spans)),2)]
+        print('GUIDE48', hours48(previous), hours48(schedules), 'exact backfills',len(filled),flush=True)
     missing = sum(
         not any(best_program_quality(entries, now)) for entries in schedules.values()
     )
