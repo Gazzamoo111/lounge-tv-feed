@@ -57,6 +57,18 @@ class Guide(unittest.TestCase):
         self.add('1','NZ | Three')
         self.add('1','Three')
         self.assertEqual(len({x['name'] for x in self.make()[2]['1']}),3)
+    def test_loops(self):
+        b={str(i):[] for i in range(17,24)}
+        for i,name in enumerate(['24/7 SAMPLE (US)','24/7 SAMPLE (UK)','24/7 SAMPLE 2']):
+            b['18'].append(dict(stream_id=i,name=name,stream_icon='unique' if i==1 else 'generic'))
+        b['17']=[dict(stream_id=8,name='### RELAX ###'),dict(stream_id=9,name='4K| RELAX FOREST ᵁᴴᴰ 3840P')]
+        m={'excluded_ids':[]}
+        self.assertEqual(len(app.display_loops(b,m)),1)
+        self.assertEqual([x['name'] for x in b['18']],['SAMPLE','SAMPLE 2'])
+        self.assertEqual(b['18'][0]['stream_icon'],'unique')
+        self.assertEqual(b['17'][0]['name'],'Forest (4K)')
+        self.assertEqual(m['excluded_ids'],[8])
+        self.assertEqual(app.display_loops(b,m),[])
     def test_duplicate_id(self):
         self.rows.append(self.rows[0])
         with self.assertRaises(ValueError):self.make()
