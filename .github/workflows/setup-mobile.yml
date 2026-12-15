@@ -1,0 +1,16 @@
+name: Test activation
+on:
+  push:
+    branches: [qa/verify-tv-kit-1612]
+    paths: ['Household/**','mobile.cjs','.github/workflows/setup-mobile.yml']
+permissions:
+  contents: read
+jobs:
+  mobile:
+    timeout-minutes: 4
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: npm install --ignore-scripts --no-save playwright@1.56.1 && node mobile.cjs
