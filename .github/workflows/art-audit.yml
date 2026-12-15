@@ -1,0 +1,40 @@
+name: Display comparison
+on:
+  push:
+    branches: [fix/relax-art-1612]
+    paths: ['.github/workflows/art-audit.yml']
+permissions:
+  contents: read
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    environment: lounge-tv-xtream-production-refresh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: pip install boto3==1.42.78 cryptography==46.0.3
+      - run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import collections,importlib,json,re
+          cleanup=importlib.import_module('catalogue-cleanup')
+          sync=cleanup.sync
+          client=cleanup.client()
+          a=sync.active(client,sync.PROD)[0]
+          def rows(rel):
+           return json.loads(sync.get(client,sync.PROD,'releases/'+rel+'/'+sync.LIVE)[0])
+          old={x['stream_id']:x for x in rows('vcat-cleanup-36-49633415110-1-rollback')}
+          groups=collections.defaultdict(list)
+          for r in rows(a['release']):groups[str(r['category_id'])].append(r)
+          def safe(v):return re.sub('[^a-zA-Z0-9 +|().:-]','',v)[:55]
+          for c in map(str,range(17,24)):
+           data=groups[c]
+           print('DELTA',c,len(data),sum(bool(r.get('stream_icon')) for r in data),sum(old.get(r['stream_id'],{}).get('name')!=r['name'] for r in data),sum(old.get(r['stream_id'],{}).get('stream_icon')!=r.get('stream_icon') for r in data))
+           print('SAMPLE',c,[(safe(r['name']),bool(r.get('stream_icon'))) for r in data[:26 if c=='17' else 6]])
+          import channel_health
+          channel_health.main()
+          PY
+        env:
+          R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
