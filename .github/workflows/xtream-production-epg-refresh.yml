@@ -4,7 +4,7 @@ on:
   schedule:
     - cron: '37 2,8,14,20 * * *'
   push:
-    branches: [main, fix/epg-recovery-workflow-20261213]
+    branches: [main, fix/guide-fresh-1612]
     paths: ['.github/workflows/xtream-production-epg-refresh.yml']
 permissions:
   contents: read
@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 74f413074f1aed75f4c20f1aa0942e0408b65be2
+          ref: 21973ab5f47775104f880656b0cfc607d14e5f76
           persist-credentials: false
           sparse-checkout: standalone-xtream/scripts
       - uses: actions/setup-python@v5
