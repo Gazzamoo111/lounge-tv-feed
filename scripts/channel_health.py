@@ -65,6 +65,7 @@ def run(rows,groups,z,out):
   for r,ed in items:
    s=sched(r)
    samples.append([kind,key,cats[str(r['category_id'])],r['name'],ed or 'unspecified',len(s),len({t for a,b,t in s})])
+ regions=collections.Counter()
  for (reg,n),items in pool.items():
   if len(items)<2:continue
   sky=reg=='NZ' and re.fullmatch('SKY SPORT [1-9]',n)
@@ -72,8 +73,18 @@ def run(rows,groups,z,out):
   elif n=='SKY SPORT POP UP 1' and reg=='NZ':kind='Pop-up'
   elif len({ed for r,ed in items})>1:kind='Regional'
   else:kind='Same name'
+  if kind=='Regional':
+   for (a,ed),(b,other) in itertools.combinations(items,2):
+    if ed==other:continue
+    left,right=sched(a),sched(b)
+    if not left or not right:verdict='missing guide'
+    elif a.get('epg_channel_id')==b.get('epg_channel_id'):verdict='same metadata only'
+    elif left==right and len(left)>=8:verdict='same listings'
+    else:verdict='different or partial listings'
+    regions[(str(a['category_id']),verdict)]+=1
   add(reg+' '+n,kind,items)
   if sky:print(n, [len(sched(r)) for r,ed in items], 'common times',len(set.intersection(*({(a,b) for a,b,t in sched(r)} for r,ed in items))))
+ print('REGIONAL_CHECK',dict(regions))
  for i,items in enumerate(guides.values()):
   if len(items)>1:add('Guide '+str(i),'Shared guide',items)
  with (out/'review.csv').open('w',encoding='utf-8-sig',newline='') as f:
@@ -120,29 +131,73 @@ def main():
    print('CHECK_NZ',tag,metrics,flush=True)
    if 'SKY' in name and 'SPORT' in name and 'POP' not in name:sky.append((tag,r))
  print('CHECK_GROUPS',json.dumps({k:[len(v),sum(x[0] for x in v),sum(x[2]==48 for x in v),round(sum(x[2] for x in v)*100/(48*len(v)),1)] for k,v in bycat.items()}),flush=True)
+ pairs=collections.defaultdict(list)
+ for r in rows:
+  if str(r['category_id'])=='4':pairs[labels(r['name'],'UK')].append(r)
+ for key,items in pairs.items():
+  if len(items)>1:print('UK_PAIR',key[1][:50],[(bool(x.get('epg_channel_id')),stat(z.get(x.get('epg_channel_id'),()),now)[2]) for x in items])
+ try:
+  from urllib.request import urlopen
+  with urlopen('https://nzxmltv.com/sky/guide-static.xml.gz',timeout=20) as rsp:
+   raw=rsp.read(40000000)
+  with tempfile.TemporaryDirectory() as td:
+   tmp=Path(td)/'ref.xml.gz';tmp.write_bytes(raw)
+   ref=events(tmp)
+   def norm(v):return re.sub('[^A-Z0-9]','',clean(v))
+   names=collections.defaultdict(set)
+   with gzip.open(tmp) as f:
+    for _,el in ET.iterparse(f):
+     if el.tag=='programme':break
+     if el.tag=='channel':
+      for n in el.findall('display-name'):names[norm(n.text or '')].add(el.get('id'))
+   for tag,row in sky:
+    target=tag.removesuffix('NZ')
+    matches=names[target]|names[target.replace('8PREMIERLEAGUE','8')]|names[target.replace('8PREMIERLEAGUE','PREMIERLEAGUE')]
+    own=z.get(row.get('epg_channel_id'),())
+    ext=ref.get(next(iter(matches)),()) if len(matches)==1 else ()
+    def window(entries):return {(a,b):norm(t) for a,b,t in entries if b>now and a<now+86400}
+    a,b=window(own),window(ext)
+    both=set(a)&set(b)
+    print('NZ_REFERENCE',tag,len(a),len(b),len(both),sum(a[i]==b[i] for i in both),flush=True)
+ except Exception as err:print('REFERENCE_UNAVAILABLE',type(err).__name__,getattr(err,'code',0))
+ held=json.loads(assets[cleanup.MARKER]).get('standby',[])
+ live={r['stream_id']:str(r['category_id']) for r in rows}
+ assert all(t.get('automatic') is False and t['row']['stream_id'] not in live and live.get(t['primary'])==str(t['row']['category_id']) for t in held)
+ print('STANDBY_SAME_SECTION',len(held),'automatic',sum(t['automatic'] for t in held))
  assert sync.active(client,sync.PROD)[0]['release']==rel
- if '--probe' in sys.argv and shutil.which('ffmpeg'):
+ if '--probe' in sys.argv  :
+  if not shutil.which('ffmpeg'):raise ValueError('Missing decoder')
   origin=os.environ['BEST_SYNC_ORIGIN']
-  if not (origin.startswith('https://') or (origin.startswith('http://') and os.environ.get('BEST_SYNC_ALLOW_HTTP')=='true')):return
-  def frames(row):
-   try:
-    import subprocess
-    u,p=[cleanup.quote(os.environ['BEST_SYNC_'+key],safe='') for key in ('USERNAME','PASSWORD')]
-    url=origin.rstrip('/')+'/'+u+'/'+p+'/'+str(int(row['stream_id']))
-    with cleanup.urlopen(cleanup.Request(url,headers={'User-Agent':'VLC/3.0.21'}),timeout=8) as response:
-     data=response.read(2200000)
-    raw=subprocess.run(['ffmpeg','-loglevel','error','-i','pipe:0','-vf','fps=4,scale=16:9,format=gray','-frames:v','60','-f','rawvideo','-'],capture_output=True,input=data,timeout=10).stdout
-    return [raw[i:i+144] for i in range(0,len(raw)-143,144)]
-   except Exception:return []
-  def compare(x,y):
-   a,b=frames(x),frames(y)
-   def diff(i,j):return sum(abs(m-n) for m,n in zip(i,j))/144
-   hits=[(round(sum(diff(a[i+k],b[j+k]) for k in range(4))/4,2),round(diff(a[i],a[i+3]),1)) for i in range(len(a)-3) for j in range(len(b)-3) if diff(a[i],a[i+3])>3]
-   print('PAIR',clean(x['name'])[:45],clean(y['name'])[:45],len(a),len(b),min(hits,default=None),bool(x.get('epg_channel_id')),bool(y.get('epg_channel_id')),flush=True)
-  pairs=collections.defaultdict(list)
-  for r in rows:
-   c=str(r['category_id'])
-   if c in ('1','4'):pairs[labels(r['name'],{'1':'NZ','4':'UK'}[c])].append(r)
-  for key,items in pairs.items():
-   if len(items)==2:compare(*items)
+  if not (origin.startswith('https://') or (origin.startswith('http://') and os.environ.get('BEST_SYNC_ALLOW_HTTP')=='true')):raise ValueError('Probe origin not configured')
+  import subprocess,time
+  failures=[]
+  for tag,r in sky:
+   try:status=cleanup.video_probe(r)
+   except Exception:status='unavailable'
+   print('CHECK_VIDEO',tag,status,flush=True)
+   if status!='decoded':failures.append(tag)
+   if len(failures)>=2:break
+  def sustained(row):
+   u,p=[cleanup.quote(os.environ['BEST_SYNC_'+k],safe='') for k in ('USERNAME','PASSWORD')]
+   url=origin.rstrip('/')+'/'+u+'/'+p+'/'+str(int(row['stream_id']))
+   with cleanup.urlopen(cleanup.Request(url,headers={'User-Agent':'VLC/3.0.21'}),timeout=10) as response:
+    start=time.monotonic();checkpoints=[];total=0
+    for mark in (0,35,65):
+     while time.monotonic()-start<mark:
+      block=response.read(65536)
+      if not block or total>150000000:return checkpoints
+      total+=len(block)
+     data=response.read(1800000)
+     result=subprocess.run(['ffmpeg','-v','error','-i','pipe:0','-map','0:v:0','-frames:v','1','-f','framehash','-'],input=data,capture_output=True,timeout=10)
+     checkpoints.append((round(time.monotonic()-start),bool(re.search(rb'^0,',result.stdout,re.M))))
+    return checkpoints
+  if failures:raise ValueError('Provider decode failed')
+  for tag,r in sky:
+   if tag=='SKYSPORT1NZ':
+    try:windows=sustained(r)
+    except Exception as error:raise ValueError('Sustained playback unavailable') from None
+    print('DECODE_WINDOW',tag,windows,flush=True)
+    if len(windows)!=3 or not all(x[1] for x in windows):raise ValueError('Interrupted video')
+ if len(sky)!=10 or len(bycat['25'])<6758 or list(bycat)[:3]!=['1','2','13']:raise ValueError('Live inventory regression')
+ if any(not x[0] or not x[1] for x in [stat(z.get(r.get('epg_channel_id'),()),now) for tag,r in sky]):raise ValueError('NZ live guide regression')
 if __name__=='__main__':main()
