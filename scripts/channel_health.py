@@ -124,11 +124,25 @@ def main():
  if '--probe' in sys.argv and shutil.which('ffmpeg'):
   origin=os.environ['BEST_SYNC_ORIGIN']
   if not (origin.startswith('https://') or (origin.startswith('http://') and os.environ.get('BEST_SYNC_ALLOW_HTTP')=='true')):return
-  failures=0
-  for tag,r in sky:
-   try:status=cleanup.video_probe(r)
-   except Exception:status='unavailable'
-   print('CHECK_VIDEO',tag,status,flush=True)
-   failures=failures+1 if status!='decoded' else 0
-   if failures>=3:break
+  def frames(row):
+   try:
+    import subprocess
+    u,p=[cleanup.quote(os.environ['BEST_SYNC_'+key],safe='') for key in ('USERNAME','PASSWORD')]
+    url=origin.rstrip('/')+'/'+u+'/'+p+'/'+str(int(row['stream_id']))
+    with cleanup.urlopen(cleanup.Request(url,headers={'User-Agent':'VLC/3.0.21'}),timeout=8) as response:
+     data=response.read(2200000)
+    raw=subprocess.run(['ffmpeg','-loglevel','error','-i','pipe:0','-vf','fps=4,scale=16:9,format=gray','-frames:v','60','-f','rawvideo','-'],capture_output=True,input=data,timeout=10).stdout
+    return [raw[i:i+144] for i in range(0,len(raw)-143,144)]
+   except Exception:return []
+  def compare(x,y):
+   a,b=frames(x),frames(y)
+   def diff(i,j):return sum(abs(m-n) for m,n in zip(i,j))/144
+   hits=[(round(sum(diff(a[i+k],b[j+k]) for k in range(4))/4,2),round(diff(a[i],a[i+3]),1)) for i in range(len(a)-3) for j in range(len(b)-3) if diff(a[i],a[i+3])>3]
+   print('PAIR',clean(x['name'])[:45],clean(y['name'])[:45],len(a),len(b),min(hits,default=None),bool(x.get('epg_channel_id')),bool(y.get('epg_channel_id')),flush=True)
+  pairs=collections.defaultdict(list)
+  for r in rows:
+   c=str(r['category_id'])
+   if c in ('1','4'):pairs[labels(r['name'],{'1':'NZ','4':'UK'}[c])].append(r)
+  for key,items in pairs.items():
+   if len(items)==2:compare(*items)
 if __name__=='__main__':main()
