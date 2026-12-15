@@ -159,7 +159,11 @@ def main():
     a,b=window(own),window(ext)
     both=set(a)&set(b)
     print('NZ_REFERENCE',tag,len(a),len(b),len(both),sum(a[i]==b[i] for i in both),flush=True)
- except Exception as err:print('REFERENCE_UNAVAILABLE',type(err).__name__)
+ except Exception as err:print('REFERENCE_UNAVAILABLE',type(err).__name__,getattr(err,'code',0))
+ held=json.loads(assets[cleanup.MARKER]).get('standby',[])
+ live={r['stream_id']:str(r['category_id']) for r in rows}
+ assert all(t.get('automatic') is False and t['row']['stream_id'] not in live and live.get(t['primary'])==str(t['row']['category_id']) for t in held)
+ print('STANDBY_SAME_SECTION',len(held),'automatic',sum(t['automatic'] for t in held))
  assert sync.active(client,sync.PROD)[0]['release']==rel
  if '--probe' in sys.argv  :
   if not shutil.which('ffmpeg'):raise ValueError('Missing decoder')
@@ -194,6 +198,6 @@ def main():
     except Exception as error:raise ValueError('Sustained playback unavailable') from None
     print('DECODE_WINDOW',tag,windows,flush=True)
     if len(windows)!=3 or not all(x[1] for x in windows):raise ValueError('Interrupted video')
-  if len(sky)!=10 or len(bycat['25'])<6758 or list(bycat)[:3]!=['1','2','13']:raise ValueError('Live inventory regression')
-  if any(not x[0] or not x[1] for x in [stat(z.get(r.get('epg_channel_id'),()),now) for tag,r in sky]):raise ValueError('NZ live guide regression')
+ if len(sky)!=10 or len(bycat['25'])<6758 or list(bycat)[:3]!=['1','2','13']:raise ValueError('Live inventory regression')
+ if any(not x[0] or not x[1] for x in [stat(z.get(r.get('epg_channel_id'),()),now) for tag,r in sky]):raise ValueError('NZ live guide regression')
 if __name__=='__main__':main()
