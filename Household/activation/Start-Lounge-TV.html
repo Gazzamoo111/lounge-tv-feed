@@ -1,0 +1,69 @@
+<!doctype html><html lang="en-NZ"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lounge TV | Get watching</title>
+<style>
+*{box-sizing:border-box}body{background:#081323;color:#f5f8ff;font:17px/1.55 system-ui;margin:0}main{max-width:730px;margin:auto;padding:28px 20px 55px}header,footer{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}header b{font-size:22px;letter-spacing:-1px}header b:before{content:'';display:inline-block;width:21px;height:14px;border:3px solid #65edd2;border-radius:6px;margin-right:9px}small{font:700 11px system-ui;letter-spacing:1.4px;color:#73e4d7}h1{font-size:clamp(35px,8vw,51px);letter-spacing:-1.8px;line-height:1.06;margin:42px 0 10px}p,details,footer{color:#c3d3e8}button,select{background:#142942;color:#fff;cursor:pointer;font:inherit;padding:12px;border-radius:12px;border:1px solid #415b79;width:100%;text-align:left}select{margin:8px 0 16px}button[aria-pressed=true],.action{background:#74efd9;color:#092237;font-weight:700;border-color:#74efd9}.tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:15px}.step{display:grid;grid-template-columns:27px auto;gap:12px;background:#11223a;padding:18px 15px;border-radius:16px;margin-bottom:9px}input{width:22px;height:22px;accent-color:#76efd9}strong{display:block}span{font-size:15px;color:#c3d3e8}progress{width:100%;height:9px;accent-color:#76efd9}a{color:#75ebdf}aside{border-left:3px solid #ffbe7e;padding:6px 14px;margin:21px 0;font-size:15px;color:#f5d9c2}details{padding:16px 0;border-bottom:1px solid #304361}summary{color:white;font-weight:650;cursor:pointer}footer{margin-top:30px;font-size:14px}.action{display:inline-block;padding:12px 16px;border-radius:10px;text-decoration:none}.step:has(:checked){background:#103535}#count{display:block;margin:18px 0 0}
+[hidden]{display:none!important}input#pin{display:block;box-sizing:border-box;width:100%;padding:14px;margin:12px 0;font:inherit;border-radius:12px}b{overflow-wrap:anywhere}#gate,#account{margin-bottom:24px}select{max-width:100%}</style><main>
+<header><b>Lounge TV</b><small>HOUSEHOLD SETUP • NZ</small></header>
+<h1>Let’s get watching.</h1><p>Have your remote and phone ready. Use the account set up for your household. Keep your sign-in details private.</p>
+<section id="gate" hidden><form id="unlock"><label>Enter the separate setup code<input id="pin" inputmode="numeric" required pattern="[0-9]{8}" autocomplete="one-time-code"></label><button>Open my setup</button></form><p role="status" id="notice"></p></section>
+<section id="account" hidden><details><summary>My Live TV sign-in</summary><p>Only use this if your Live TV list is empty. Open Settings → Live TV → Add Xtream Codes Login.</p><p>Server<br><b>https://tv.loungetv.nz</b></p><p>Username<br><b id="user"></b></p><p>Password<br><b id="pass"></b></p><p>Keep this page open while you sign in. This link works once.</p></details></section>
+<label>What are you using?<select id="device"><option>Fire TV Stick</option><option>Android TV</option><option>Google TV</option><option>Android phone or tablet</option><option>iPhone</option><option>iPad</option><option>Apple TV</option><option>Samsung TV</option><option>LG TV</option></select></label>
+<div class="tabs"><button id="ready" aria-pressed="true">Prepared for me</button><button id="own" aria-pressed="false">My own device</button></div>
+<aside id="note"></aside><div id="download" hidden><p>On your TV, open Downloader and enter this address. Only install the version below after we confirm your TV model. Turn off permission to install unknown apps afterwards.</p><a id="apk" style="overflow-wrap:anywhere"></a></div><span id="count" aria-live="polite"></span><progress id="bar" max="5" value="0"></progress>
+<section id="steps"></section>
+<details><summary>My Live TV list is empty</summary><p>First check your household profile and internet connection. Allow the first update to finish. If we gave you a separate TV login and the list is still empty, open Settings → Live TV → Add Xtream Codes Login.</p><p>Server <b>https://tv.loungetv.nz</b><br>Username and password come from your private setup details. Choose TV channels. Only enable movies and series if your instructions specifically include them. Never add the same list twice.</p></details>
+<details><summary>I can see Live TV but my movie rows are missing</summary><p>Check you are signed into your household’s Nuvio profile. Return to Home. Open the agreed film or series row. If it’s missing, tell us the device and row name. Do not reset the app or add another TV login.</p></details>
+<details><summary>A channel shows the wrong match</summary><p>Stop playback. Note the channel, the time in New Zealand and the name of the event. Tell us if the picture changed after buffering. Do not change the guide or factory reset.</p></details>
+<p>For help, share your order reference, device and the step that stopped working. Leave out passwords, activation codes and account links.</p>
+<a class="action" href="mailto:loungetvonline@gmail.com?subject=Lounge%20TV%20setup%20help">Get setup help</a>
+<footer>New Zealand • Household guide<a href="https://hapza.online">Powered by HAPZA</a></footer></main>
+<script>
+const el=id=>document.getElementById(id);let own=false;
+function render(){
+ const d=el('device').selectedIndex,tv=d<3;
+ el('ready').setAttribute('aria-pressed',String(!own));el('own').setAttribute('aria-pressed',String(own));
+ const device=el('device').value;
+ el('note').textContent=[
+ 'Check Settings → My Fire TV → About. This guide is for Fire OS. If your device runs Vega OS, contact us before installing.',
+ 'Use the TV edition. Your exact Android TV model still needs a playback and restore check.',
+ 'Open the Apps tab on Google TV. We need to verify your model before installation.',
+ 'Android mobile uses a separate app. The TV installer will not reproduce your phone layout.',
+ 'We haven’t verified a matching iPhone installation. Keep your iPhone handy for TV sign-in.',
+ 'We haven’t verified a matching iPad installation. Use your iPad to help set up your TV.',
+ 'Apple TV uses tvOS. For the approved TV layout, connect a prepared Fire OS stick to your television.',
+ 'If your Samsung uses Tizen, choose the HDMI input with your prepared Fire TV Stick.',
+ 'If your LG uses webOS, choose the HDMI input with your prepared Fire TV Stick.'][d];
+ el('download').hidden=!own||!tv;
+ el('apk').href=el('apk').textContent='https://github.com/homelessbrian/NuvioPlusIPTV/releases/download/1.2.0-beta.6.2/NuvioPlusIPTV-1.2.0-beta.6.2-universal-release.apk';
+ let list=tv?[
+ ['Connect your TV','Choose the correct HDMI input if using a stick. Connect to home Wi-Fi.'],
+ own?['Install the TV app','Use the TV download above. If storage is low or the app is already installed, check with us first.']:['Open Nuvio + IPTV','Look under Apps. If already signed in to your own household profile, continue to the next check.'],
+ ['Sign in if asked','Use the Nuvio sign-in code shown by the app with your own phone. Select your household profile. Wait for setup to finish. A separate Live TV sign-in may be needed if the channels are missing.'],
+ ['Check Live TV and Sport','If included, open Live TV, select New Zealand and play a channel. Check the programme and sound. If blank, open the help below.'],
+ ['Find your favourites','If included, open the film and series rows we agreed on. Start a title, pause it, then return Home and resume. Try each step yourself.']
+ ]:[['Use a prepared Fire TV Stick','Connect the stick to HDMI and power. Use your TV remote to select that HDMI input. Choose Fire TV Stick above for the next steps.'],['Check the model','Find the exact device name and software version under Settings.'],['Confirm your options','Contact us before buying or downloading anything. We’ll check whether your device supports the same layout.']];
+ el('steps').replaceChildren();el('bar').max=list.length;
+ const progress=()=>{let n=document.querySelectorAll('input:checked').length;el('bar').value=n;el('count').textContent=n+' of '+list.length+(n===list.length?(tv?'  •  Checklist complete':'  •  Wait for compatibility confirmation'):' steps')};
+ for(let [a,b] of list){let l=document.createElement('label');l.className='step';l.innerHTML='<input type="checkbox"><div><strong>'+a+'</strong><span>'+b+'</span></div>';l.onchange=progress;el('steps').append(l)}progress()
+}
+el('ready').onclick=()=>{own=false;render()};el('own').onclick=()=>{own=true;render()};el('device').onchange=render;render()
+const token=location.hash.slice(1);
+if(token){
+ el('gate').hidden=false;
+ el('unlock').onsubmit=async e=>{
+ e.preventDefault();
+ try{
+ const r=await fetch('/claim',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,pin:el('pin').value})});
+ if(!r.ok)throw Error();
+ const data=await r.json();
+ history.replaceState(null,'',location.pathname);
+ el('gate').hidden=true;el('pin').value='';
+ document.querySelector('h1').textContent='Kia ora, '+data.name+'.';
+ el('device').selectedIndex=data.device;own=!data.prepared;
+ if(data.user){el('user').textContent=data.user;el('pass').textContent=data.password;el('account').hidden=false}
+ render();
+ const clear=()=>{el('user').textContent=el('pass').textContent='';el('account').hidden=true;document.querySelector('h1').textContent='Your setup guide'};
+ setTimeout(clear,900000);addEventListener('pagehide',clear);
+ }catch{el('notice').textContent='Check your code. If your link has expired or was already opened, contact Lounge TV.'}
+ };
+}
+</script></html>
