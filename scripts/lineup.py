@@ -195,6 +195,45 @@ def curate(buckets):
         items.sort(key=lambda x:sortable(x['name'],c))
     return held
 
+def loop_title(raw):
+    # A 24/7 loop is curated by title, never by the live network's guide.
+    title=re.sub(r'^(?:UK|US)\s*\|\s*','',raw.strip(),flags=re.I)
+    title=re.sub(r'\s*\((?:UK|US)\)$','',title,flags=re.I)
+    return re.sub(r'^24/7\s+','',title,flags=re.I).strip()
+
+def display_loops(buckets, marker):
+    hidden=[]
+    counts=Counter(x.get('stream_icon') for c in map(str,range(18,24)) for x in buckets[c])
+    for c in map(str,range(18,24)):
+        titles=defaultdict(list)
+        for row in buckets[c]:
+            raw=row['name']
+            if row.get('epg_channel_id') or not re.match(r'^24/7\s+\S',raw,re.I):
+                continue
+            title=loop_title(raw)
+            if title:titles[title.casefold()].append(row)
+        for variants in titles.values():
+            primary=min(variants,key=lambda r:(not r.get('stream_icon'),counts[r.get('stream_icon')],r['name'].endswith((' (US)',' (UK)')),r['stream_id']))
+            title=loop_title(primary['name'])
+            for x in variants:
+                if x is primary:continue
+                buckets[c].remove(x)
+                hidden.append(dict(primary=primary['stream_id'],row=x,automatic=False,reason='alternate loop rotation'))
+            primary['name']=title
+        buckets[c].sort(key=lambda r:sortable(r['name'],c))
+    for x in list(buckets['17']):
+        name=x['name']
+        if name.startswith('###') and 'RELAX' in name and not x.get('stream_icon') and not x.get('epg_channel_id'):
+            buckets['17'].remove(x)
+            marker.setdefault('section_labels',[]).append(x)
+            marker['excluded_ids']=sorted(set(marker['excluded_ids'])|{x['stream_id']})
+        elif name.startswith('4K| RELAX '):
+            label=re.sub(r'\s+(?:ᵁᴴᴰ\s+)?3840P$','',name[10:]).strip()
+            if label and not label.endswith('3840P'):
+                x['name']=('Relax '+label if label.isdigit() else label.title())+' (4K)'
+    buckets['17'].sort(key=lambda r:(bool(re.match(r'Relax \d+',r['name'])),natural(r['name'])))
+    return hidden
+
 def transform(assets):
     groups,rows=[json.loads(assets[k]) for k in (sync.CATEGORIES,sync.LIVE)]
     inspect(groups,rows)
@@ -205,14 +244,18 @@ def transform(assets):
     require(marker['categories_sha256']==sync.sha(assets[sync.CATEGORIES]),'Unknown category revision')
     previous=marker.get('standby',[])
     require(len(buckets['1'])+sum(str(t['row']['category_id'])=='1' for t in previous)>=26,'NZ inventory missing')
-    standby=curate(buckets)
+    label_count=len(marker.get('section_labels',[]))
+    standby=curate(buckets)+display_loops(buckets,marker)
+    labels=len(marker.get('section_labels',[]))-label_count
+    require([x for x in rows if str(x['category_id']) in ('1','2','25')]==buckets['1']+buckets['2']+buckets['25'],'Pinned categories changed')
+    print('LINE_TOTAL folded',len(standby),'markers',labels,'relax',len(buckets['17']),'loops',sum(len(buckets[str(c)]) for c in range(18,24)))
     marker['standby']=previous+standby
     hidden={t['row']['stream_id'] for t in marker['standby']}
     marker['excluded_ids']=sorted(set(marker['excluded_ids'])|hidden)
     ordered=[x for c in MENU for x in buckets[c]]
     live={x['stream_id'] for x in ordered}
     require(not live & hidden and all(t['primary'] in live for t in marker['standby']),'Standby conflict')
-    require(len(ordered)+len(standby)==len(rows) and len(live)==len(ordered),'Lost channel')
+    require(len(ordered)+len(standby)+labels==len(rows) and len(live)==len(ordered),'Lost channel')
     print('LINE_TOTAL visible',len(ordered),'standby',len(hidden),'events',len(buckets['25']),'NZ',len(buckets['1']))
     output=dict(assets)
     output[sync.CATEGORIES]=sync.encode(menu)
