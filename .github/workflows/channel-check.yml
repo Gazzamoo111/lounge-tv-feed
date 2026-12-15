@@ -1,0 +1,33 @@
+name: Read-only guide and channel checks
+on:
+  push:
+    branches: [feature/lineup-20261216-audit]
+    paths: ['scripts/channel_health.py','.github/workflows/channel-check.yml']
+permissions:
+  contents: read
+concurrency:
+  group: lounge-tv-best-catalogue-production
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: lounge-tv-xtream-production-refresh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: pip install boto3==1.42.78 cryptography==46.0.3
+      - run: command -v ffmpeg || (sudo apt-get -qq update && sudo apt-get -qq install ffmpeg)
+      - run: python scripts/channel_health.py --probe
+        env:
+          R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
+          BEST_SYNC_ORIGIN: ${{ secrets.BEST_SYNC_ORIGIN }}
+          BEST_SYNC_USERNAME: ${{ secrets.BEST_SYNC_USERNAME }}
+          BEST_SYNC_PASSWORD: ${{ secrets.BEST_SYNC_PASSWORD }}
+          BEST_SYNC_ALLOW_HTTP: ${{ vars.BEST_SYNC_ALLOW_HTTP }}

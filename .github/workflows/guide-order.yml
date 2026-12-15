@@ -1,7 +1,7 @@
 name: Lounge TV guide order and icons
 on:
   push:
-    branches: [feature/lineup-20261215, main]
+    branches: [feature/lineup-20261216-audit, main]
     paths: ['scripts/lineup.py', 'scripts/test_lineup.py', '.github/workflows/guide-order.yml']
 permissions:
   contents: read

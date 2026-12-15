@@ -18,6 +18,9 @@ MENU = {
 }
 ICONS='🇳🇿 🇦🇺 🌍 🇬🇧 🇺🇸 🎬 🧸 🇬🇧 🇺🇸 🔎 📡 🎵 📺 📲 🎟️ 🌿 🎄 🍿 📺 😄 🎭 🎞️ 🧩 🏆'.split()
 MENU={k:icon+' '+v.replace(' & ', ' and ') for (k,v),icon in zip(MENU.items(),ICONS,strict=True)}
+# Reorder only after icons have been bound to category IDs.
+kids=MENU.pop('13')
+MENU=dict([*list(MENU.items())[:2], ('13',kids), *list(MENU.items())[2:]])
 PRIORITY={
     '1':['tvnz 1','tvnz one','tv one','tvnz 2','tvnz two','tv 2','three','tv3','bravo','whakaata maori','maori tv','te reo','duke','tvnz duke','sky open','sky sport'],
     '2':['abc sydney','abc melbourne','abc tv','sbs','channel 7','seven','channel 9','nine','channel 10','ten','fox sports'],
@@ -30,6 +33,16 @@ PRIORITY={
     '13':['disney','nickelodeon','nick jr','cartoon network','cbeebies','cbbc','abc kids'],
     '14':['discovery','national geographic','nat geo','animal planet','history','bbc earth','sky documentaries','sky nature']
 }
+PRIORITY.update({
+ '7':['abc','cbs','nbc','fox','pbs'],'16':['mtv','vevo','stingray','music choice','trace'],
+ '15':['pluto tv','samsung tv','roku','tubi','plex','rakuten'],'10':['netflix','disney','prime','hbo','apple'],
+ '12':['premiere','new','action','adventure','family','comedy'],'17':['nature','ocean','beach','rain','fireplace'],
+ '24':['christmas','holiday','hallmark','santa'],'18':['harry potter','star wars','marvel','james bond','disney','pixar'],
+ '19':['the office','friends','game of thrones','breaking bad','the simpsons'],
+ '20':['friends','the office','the big bang theory','modern family','the simpsons'],
+ '21':['breaking bad','the sopranos','law and order','ncis','csi'],
+ '22':['netflix','disney','apple','amazon','hbo'],'23':['bluey','peppa','paw patrol','spongebob','disney','nick']
+})
 import unicodedata
 def key(s):
     return ''.join(x for x in unicodedata.normalize('NFKD',s.casefold()) if not unicodedata.combining(x))
@@ -51,6 +64,7 @@ COUNTRY={'1':'NZ','2':'AU','3':'UK','4':'UK','5':'US','6':'US','7':'US'}
 def sortable(body,c):
     clean=re.sub(r'^(?:NOW TV|PRIME|TV)\s*[|:]\s*','',body,flags=re.I)
     clean=re.sub(r'\b(?:HEVC|UHD|FHD|HD|SD|RAW|1080p|720p)\b','',clean,flags=re.I).strip()
+    clean=re.sub(r'^(?:24/7|247)\s*[|:.-]?\s*','',clean,flags=re.I)
     rank=next((i for i,p in enumerate(PRIORITY.get(c,())) if re.match(re.escape(p)+r'(?:\b|\d)',key(clean))),100)
     if re.fullmatch(r'(?:realityshow|chuchutv|247kids)\d+',compact(clean)):rank=200
     return rank,natural(clean),natural(body)
@@ -142,16 +156,64 @@ def inspect(groups,rows):
         print('LINE_CHECKS views=26 rollback=pass protected=pass events=pass repeat=pass')
 
 import html,importlib,sys
+def guide_safe(client,bucket,assets,original):
+    before=sync.guide_contract(client,bucket,original)
+    after=sync.guide_contract(client,bucket,assets)
+    for t in json.loads(assets[cleanup.MARKER])['standby']:
+        row=t['row']
+        if row['stream_id'] in before:
+            if not after.get(t['primary']):return False
+            after[row['stream_id']]=row['epg_channel_id']
+    return after==before
+
+def curate(buckets):
+    held=[]
+    for c in ('1','4'):
+        items=buckets[c]
+        byname=defaultdict(list)
+        for x in items:byname[compact(x['name'])].append(x)
+        def keep(a,b,label,shared=False):
+            if not byname[b]:return
+            if len(byname[a])!=1 or len(byname[b])!=1:raise ValueError('Unidentified pair')
+            primary,alt=byname[a][0],byname[b][0]
+            if shared and (not primary.get('epg_channel_id') or primary['epg_channel_id']!=alt.get('epg_channel_id')):return
+            if alt.get('epg_channel_id') and not primary.get('epg_channel_id'):raise ValueError('Loss of guide')
+            items.remove(alt)
+            held.append(dict(primary=primary['stream_id'],row=alt,automatic=False))
+            primary['name']=label
+        if c=='1':
+            for n in range(1,10):
+                keep('skysportsnz'+('pl' if n==8 else str(n)),f'skysport{n}fhd',
+                     'Sky Sport '+str(n)+(' Premier League' if n==8 else '')+' NZ')
+            keep('skysportpopup1fhd','skysportsnzpopup1','Sky Sport Pop Up 1 NZ')
+            for x in items:
+                if compact(x['name'])=='skysportsnzselect':x['name']='Sky Sport Select NZ'
+        else:
+            for k in ('action','mix'):
+                keep('skysports'+k+'hevcfhd','uknowtvskysports'+k+'fhd','Sky Sports '+k.title()+' UK',True)
+            keep('skysportsnewsfhd','skysportsnewshevcfhd','Sky Sports News UK',True)
+        items.sort(key=lambda x:sortable(x['name'],c))
+    return held
+
 def transform(assets):
     groups,rows=[json.loads(assets[k]) for k in (sync.CATEGORIES,sync.LIVE)]
     inspect(groups,rows)
     menu,ordered,buckets=compile_lineup(groups,rows)
-    # The previously published menu differs only in ampersand labels. Never reorder or rename its streams during this repair.
-    if [str(g['category_id']) for g in groups] == list(MENU) and all(g['category_name'].replace(' & ', ' and ') == MENU[str(g['category_id'])] for g in groups):
-        require(ordered==rows,'Label-only repair would change stream rows or order')
-    require(len(rows)>=12000 and len(buckets['1'])>=24 and len(menu)==24,'Unexpected inventory')
+    require(all(MENU[str(g['category_id'])]==g['category_name'] for g in groups),'Unknown category label')
+    require(len(rows)>=12000 and len(buckets['25'])>=6758 and len(menu)==24,'Unexpected inventory')
     marker=json.loads(assets[cleanup.MARKER])
     require(marker['categories_sha256']==sync.sha(assets[sync.CATEGORIES]),'Unknown category revision')
+    previous=marker.get('standby',[])
+    require(len(buckets['1'])+sum(str(t['row']['category_id'])=='1' for t in previous)>=26,'NZ inventory missing')
+    standby=curate(buckets)
+    marker['standby']=previous+standby
+    hidden={t['row']['stream_id'] for t in marker['standby']}
+    marker['excluded_ids']=sorted(set(marker['excluded_ids'])|hidden)
+    ordered=[x for c in MENU for x in buckets[c]]
+    live={x['stream_id'] for x in ordered}
+    require(not live & hidden and all(t['primary'] in live for t in marker['standby']),'Standby conflict')
+    require(len(ordered)+len(standby)==len(rows) and len(live)==len(ordered),'Lost channel')
+    print('LINE_TOTAL visible',len(ordered),'standby',len(hidden),'events',len(buckets['25']),'NZ',len(buckets['1']))
     output=dict(assets)
     output[sync.CATEGORIES]=sync.encode(menu)
     marker['categories_sha256']=sync.sha(output[sync.CATEGORIES])
@@ -196,7 +258,7 @@ def run(action):
         original=sync.catalogue(r,bucket,pointer['release'])
         sync.run_builder(original,baselineOnly=True)
         assets=transform(original)
-        require(sync.guide_contract(r,bucket,assets)==sync.guide_contract(r,bucket,original),'EPG mismatch')
+        require(guide_safe(r,bucket,assets,original),'EPG mismatch')
         groups,streams=sync.provider_inventory()
         def policy(a):
             return sync.approved_production_policy(a,json.loads(a[sync.LIVE]),groups,streams)['groups']
@@ -218,7 +280,7 @@ def run(action):
         require(data['baseline']==pointer['release'],'Production changed during QA')
         original=sync.catalogue(r,bucket,pointer['release'])
         require(transform(original)==assets,'Production candidate drift')
-        require(sync.guide_contract(r,bucket,assets)==sync.guide_contract(r,bucket,original),'EPG changed')
+        require(guide_safe(r,bucket,assets,original),'EPG changed')
         rollback=release+'-rollback'
         sync.stage(r,bucket,rollback,original,{'parent':pointer['release'],'assets':{k:sync.sha(v) for k,v in original.items()}})
         require(sync.catalogue(r,bucket,rollback)==original,'Rollback snapshot mismatch')
