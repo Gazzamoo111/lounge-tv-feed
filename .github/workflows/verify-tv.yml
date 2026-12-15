@@ -1,0 +1,29 @@
+name: Verify TV installer
+on:
+  push:
+    branches: [qa/verify-tv-kit-1612]
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          python - <<'PY'
+          from urllib.request import urlopen
+          import json,hashlib
+          for repo,tag in [('homelessbrian/NuvioPlusIPTV','tags/1.2.0-beta.6.2'),('homelessbrian/NuvioPlusIPTV-Mobile','latest'),('CoreyHayward/NuvioPlusIPTV-IOS','latest')]:
+              try:
+                  r=json.load(urlopen('https://api.github.com/repos/'+repo+'/releases/'+tag,timeout=20))
+                  for a in r['assets']:
+                      if a['name'].endswith(('.apk','.ipa')):
+                          print('LINK',a['browser_download_url'],a['size'],a.get('digest'))
+                          if tag!='latest' and ('armeabi' in a['name'] or 'universal' in a['name'] or len(r['assets'])==1):
+                              raw=urlopen(a['browser_download_url'],timeout=45).read(330000000)
+                              assert len(raw)==a['size'] and raw[:2]==b'PK'
+                              assert a['digest']=='sha256:'+hashlib.sha256(raw).hexdigest()
+                              print('PASS',a['name'])
+              except Exception as e:
+                  print('FAIL',repo,type(e).__name__,getattr(e,'code',0))
+          PY
