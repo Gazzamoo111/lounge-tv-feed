@@ -56,10 +56,15 @@ jobs:
           print('COPIES',sum(len(g)-1 for g in pairs.values()),sum(len(g)-1 for g in pairs.values() if len(set(x['stream_icon'] for x in g))==1))
           print('TITLES',[(safe(k[1]),len(v)) for k,v in pairs.items() if len(v)>1][:15])
           print('EXAMPLE',[(safe(r['name']),r['name'].startswith('24/7'),bool(r.get('epg_channel_id'))) for r in allrows[:3]])
+          import inspect
+          exec(inspect.getsource(sync.provider_inventory).replace("'stream_id', 'name'","'stream_id', 'name', 'stream_icon'"),sync.__dict__)
           provider={int(x['stream_id']):x for x in sync.provider_inventory()[1]}
           matched=[provider[x['stream_id']] for x in allrows if x['stream_id'] in provider]
           audit(matched)
           print('CHANGED',sum(provider[x['stream_id']].get('stream_icon')!=x.get('stream_icon') for x in allrows if x['stream_id'] in provider))
+          print('CHANGED_TITLE',sum(title(provider[x['stream_id']]['name'])!=title(x['name']) for x in allrows if x['stream_id'] in provider))
+          print('GENERIC',[(safe(x['name']),safe(provider[x['stream_id']]['name'])) for x in allrows if x['stream_id'] in provider and title(provider[x['stream_id']]['name'])!=title(x['name'])][:12])
+          print('ICON_SAME',sum(x['stream_icon']==provider[x['stream_id']]['stream_icon'] for x in allrows if x['stream_id'] in provider))
           print('RELAX_MATCH',[(safe(x['name']),safe(provider.get(x['stream_id'],{}).get('name',''))) for x in groups['17']])
           PY
         env:
