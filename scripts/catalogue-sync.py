@@ -291,6 +291,13 @@ def approved_production_policy(assets, rows, groups, streams):
     targets = {str(row['category_id']): row['category_name'] for row in categories}
     source_names = {str(row['category_id']): row['category_name'] for row in groups}
     by_id = {row['stream_id']: str(row['category_id']) for row in rows}
+    # Count only previously verified, retained provider IDs still present in the live inventory.
+    for held in cleanup.get('standby', []):
+        alt = held['row']
+        require(by_id.get(held['primary']) == str(alt['category_id']) and
+                alt['stream_id'] in cleanup['excluded_ids'] and alt['stream_id'] not in by_id,
+                'Invalid retained source')
+        by_id[alt['stream_id']] = str(alt['category_id'])
     overlaps = defaultdict(Counter)
     for row in streams:
         target = by_id.get(int(row['stream_id']))
@@ -366,6 +373,9 @@ def snapshot(client, bucket, pointer, mode):
         destinations = {group: str(rule['target']) for group, rule in policy['groups'].items()}
         for stream in streams:
             category = destinations.get(str(stream['category_id']))
+            if category == '1' and cleanup.get('standby') and re.search(
+                    r'\bsky\s*sports?\s*(?:nz\s*)?(?:[1-9]\b|pl\b|pop\s*up\s*1\b|select\b)',stream['name'],re.I):
+                excluded.add(int(stream['stream_id']))
             if category and (rules.reason(category, names[category], stream['name'])
                              or category == '2' and cleanup.get('sydney_suppressed') and rules.is_nine_sydney(stream['name'])
                              or category == '23' and rules.KIDS.fullmatch(rules.audited_label(stream['name']))):
