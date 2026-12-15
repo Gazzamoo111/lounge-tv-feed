@@ -31,10 +31,42 @@ jobs:
            data=groups[c]
            print('DELTA',c,len(data),sum(bool(r.get('stream_icon')) for r in data),sum(old.get(r['stream_id'],{}).get('name')!=r['name'] for r in data),sum(old.get(r['stream_id'],{}).get('stream_icon')!=r.get('stream_icon') for r in data))
            print('SAMPLE',c,[(safe(r['name']),bool(r.get('stream_icon'))) for r in data[:26 if c=='17' else 6]])
-          import channel_health
-          channel_health.main()
+          from urllib.parse import urlsplit
+          from urllib.request import urlopen
+          import concurrent.futures
+          allrows=[r for i in range(18,24) for r in groups[str(i)]]
+          def audit(rows):
+           icons=collections.Counter(x.get('stream_icon') for x in rows)
+           print('ART',len(rows),len(icons),icons.most_common(1)[0][1],sum(not i for i in icons))
+           return icons
+          def probe(s):
+           try:
+            u=urlsplit(s)
+            if u.hostname not in ('103.176.90.154','103.176.90.95','103.176.90.118','picons.cmshulk.com') or u.query:return 'other'
+            with urlopen(s,timeout=7) as r:return 'image' if r.read(10).startswith((b'\x89PNG',b'\xff\xd8',b'GIF',b'RIFF')) else 'invalid'
+           except Exception as e:return str(getattr(e,'code',type(e).__name__))
+          icons=audit(allrows)
+          with concurrent.futures.ThreadPoolExecutor(3) as ex:
+           print('TEST_ICONS',list(ex.map(probe,[i for i,v in icons.most_common(10)])))
+          print('RELAX',[(safe(x['name']),x['name'].startswith('#'),bool(x.get('epg_channel_id'))) for x in groups['17'][-2:]])
+          def title(name):
+           return re.sub(r'\s+',' ',re.sub(r'^(?:UK|US)\s*\|\s*|\s*\((?:UK|US)\)$','',name.upper())).strip()
+          pairs=collections.defaultdict(list)
+          for x in allrows:pairs[(str(x['category_id']),title(x['name']))].append(x)
+          print('COPIES',sum(len(g)-1 for g in pairs.values()),sum(len(g)-1 for g in pairs.values() if len(set(x['stream_icon'] for x in g))==1))
+          print('TITLES',[(safe(k[1]),len(v)) for k,v in pairs.items() if len(v)>1][:15])
+          print('EXAMPLE',[(safe(r['name']),r['name'].startswith('24/7'),bool(r.get('epg_channel_id'))) for r in allrows[:3]])
+          provider={int(x['stream_id']):x for x in sync.provider_inventory()[1]}
+          matched=[provider[x['stream_id']] for x in allrows if x['stream_id'] in provider]
+          audit(matched)
+          print('CHANGED',sum(provider[x['stream_id']].get('stream_icon')!=x.get('stream_icon') for x in allrows if x['stream_id'] in provider))
+          print('RELAX_MATCH',[(safe(x['name']),safe(provider.get(x['stream_id'],{}).get('name',''))) for x in groups['17']])
           PY
         env:
           R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
+          BEST_SYNC_ORIGIN: ${{ secrets.BEST_SYNC_ORIGIN }}
+          BEST_SYNC_USERNAME: ${{ secrets.BEST_SYNC_USERNAME }}
+          BEST_SYNC_PASSWORD: ${{ secrets.BEST_SYNC_PASSWORD }}
+          BEST_SYNC_ALLOW_HTTP: ${{ vars.BEST_SYNC_ALLOW_HTTP }}
