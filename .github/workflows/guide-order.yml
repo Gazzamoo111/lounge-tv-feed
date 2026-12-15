@@ -1,5 +1,6 @@
 name: Lounge TV guide order and icons
 on:
+  workflow_dispatch:
   push:
     branches: [feature/lineup-20261216-audit, main]
     paths: ['scripts/lineup.py', 'scripts/test_lineup.py', '.github/workflows/guide-order.yml']
@@ -12,7 +13,7 @@ jobs:
   prepare:
     if: github.ref != 'refs/heads/main' || contains(github.event.head_commit.message, '[guide-order-live]')
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     environment: lounge-tv-xtream-production-refresh
     steps:
       - uses: actions/checkout@v4
