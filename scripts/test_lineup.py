@@ -19,6 +19,23 @@ class Guide(unittest.TestCase):
         self.assertEqual((menu,rows,buckets),app.compile_lineup(menu,rows))
         self.assertEqual(len(buckets['8']),2)
         self.assertEqual(len(buckets['23']),2)
+    def test_standby(self):
+        self.add('1','Sky Sport 2 FHD')
+        self.add('1','Sky Sports NZ 2')
+        self.add('4','Sky Sports Football')
+        b=self.make()[2]
+        h=app.curate(b)
+        self.assertEqual(len(h),1)
+        self.assertFalse(h[0]['automatic'])
+        self.assertEqual(b['1'][0]['name'],'Sky Sport 2 NZ')
+        self.assertEqual(h[0]['primary'],b['1'][0]['stream_id'])
+        self.assertEqual(len(b['4']),2)
+        self.assertFalse(app.curate(b))
+    def test_menu(self):
+        self.assertEqual(list(app.MENU)[:3],['1','2','13'])
+        self.assertEqual(app.MENU['13'],'🧸 Kids and Family')
+        self.assertFalse(any('&' in name for name in app.MENU.values()))
+        self.assertEqual(list(app.MENU)[-1], '25')
     def test_order(self):
         self.add('1','NZ | Sky Sport 10')
         self.add('1','NZ | Sky Sport 2')
