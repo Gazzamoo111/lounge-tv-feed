@@ -256,6 +256,21 @@ def uhd_inventory(groups, streams, known, excluded):
         'FMC': 'FAMILY MOVIE CLASSICS|FMC', 'Cinemania': 'CINEMANIA',
         'Movies': 'MOVIE|CINEMA|FILM', 'Sport': 'SPORT|CRICKET|RUGBY|F1',
     }
+    # Classify ambiguous labels for review without inferring audio or exposing source names.
+    targets.update({
+        'Canadian sport': r'\b(?:SN1|SN360|SNET|SN|RAPTORS|NHL)\b',
+        'US sport': r'\b(?:NCAA|CBS|CHICAGO|NFL|NHL|BALLY|NESN|FS1|FS2|MSG|FUBO|YES|ABC|TBS|TNT)\b',
+        'British sport': r'\b(?:NOWTV|NOW TV|BT|PREM|SKY|TNT|PREMIERSHIP|UEFA)\b',
+        'Australian sport': r'\b(?:FOXTEL|KAYO|NRL|AFL|STAN)\b',
+        'Travel': r'\b(?:TRAVEL|TRAVELXP|TRAVEL XP|TRAVELLING|TRAVELING|ADVENTURE|TRAVELER|DESTINATIONS)\b',
+        'Documentary': r'\b(?:WILD|ANIMAL|PLANET|DOCUMENTARY|DOCS|HISTORY|SCIENCE|SMITHSONIAN|NASA|OCEAN|WONDER|LIFE|EARTH|WILDEARTH|OUTDOOR|NATGEO)\b',
+        'Entertainment': r'\b(?:HBO|SHOWTIME|STARZ|PARAMOUNT|DISNEY|BBC|ITV|CHANNEL 4|FX|AMC|NBC|UNIVERSAL|PEACOCK|CINEMAX)\b',
+        'Events': r'\b(?:EVENT|EVENTS|PPV|UFC|WWE|FIGHT|BOXING|DAZN|HUB|LIVE|GOLF)\b',
+        'Music': r'\b(?:CONCERT|MTV|MUSIC|STINGRAY|FESTIVAL|CLUBBING|DJAZZ)\b',
+        'Streaming': r'\b(?:APPLE|PRIME|NETFLIX|AMAZON|HULU|YOUTUBE|DIRECTV|ROKU)\b',
+        'Lifestyle': r'\b(?:FASHION|FTV|FASHIONTV|LUXE|FOOD|COOKING|HGTV|HOME|LIFESTYLE|FUNBOX|MUSEUM|ART)\b',
+        'Scenic': r'\b(?:SCENIC|RELAX|BEACH|FOREST|WATERFALL|AQUARIUM|FIREPLACE|LANDSCAPE|AMBIENT|SCENERY|TROPICAL|NORWAY|ICELAND|ZEN|MEDITATION)\b',
+    })
     counts = defaultdict(Counter)
     for row in streams:
         sid = int(row['stream_id'])
@@ -268,11 +283,13 @@ def uhd_inventory(groups, streams, known, excluded):
         if reject.search(both):
             key = 'excluded'
         elif not english.search(both):
-            key = 'language unconfirmed'
+            key = 'unknown audio: ' + next((label for label, regex in targets.items() if re.search(regex, name)), 'other')
         elif re.search(r'\b(?:24 7|247|RELAX|CHRISTMAS|HOLIDAY)\b', both):
             key = 'loops or seasonal'
         else:
             key = next((label for label, regex in targets.items() if re.search(regex, name)), 'other')
+            if key == 'other':
+                key = next((label for label in ['NZ','AU','US','USA','CA','UK','CAN','EN','ENG'] if re.search(r'\b' + label + r'\b', both)), 'other') + ' unclassified'
             if not tag.search(name):
                 key = 'group only: ' + key
         counts[state][key] += 1
