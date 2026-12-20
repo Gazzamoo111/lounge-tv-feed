@@ -226,11 +226,65 @@ def run_builder(assets, **inputs):
     return json.loads(result.stdout)
 
 
+def uhd_inventory(groups, streams, known, excluded):
+    """Read-only discovery. Labels never establish language, rights or resolution.
+    Emit only fixed review buckets and counts, never raw provider metadata.
+    """
+    import unicodedata
+
+    def clean(value):
+        value = unicodedata.normalize('NFKD', str(value)).upper().replace('ᴜ', 'U').replace('ʜ', 'H').replace('ᴅ', 'D').replace('ᴋ', 'K')
+        return re.sub('[^A-Z0-9]+', ' ', value).strip()
+
+    names = {str(g['category_id']): clean(g['category_name']) for g in groups}
+    tag = re.compile(r'(?:\b4 *K(?!IDS)|UHD|ULTRA *HD|2160[P I]?|3840 *X *2160)')
+    english = re.compile(r'\b(?:EN|ENG|ENGLISH|NZ|NZL|NEW ZEALAND|AU|AUS|AUSTRALIA|UK|GB|IRELAND|USA?|CANADA|CAN|CA)\b')
+    reject = re.compile(r'\b(?:FR|FRA|FRANCAIS|FRENCH|FRANCE|QUEBEC|ES|ESP|SPANISH|LATINO|DE|GERMAN|IT|ITALY|PL|PT|BR|ARABIC|HINDI|HK|CHINESE|DUTCH|NL|BE|TR|RUSSIAN|MULTI|ADULT|XXX)\b')
+    targets = {
+        'Sky Sport NZ': r'(?:SKY *SPORT.*\bNZ\b|\bNZ\b.*SKY *SPORT|SKY *SPORT.*NEW ZEALAND)',
+        'Fox Cricket': 'FOX *CRICKET', 'Fox League': 'FOX *LEAGUE',
+        'Fox Footy': 'FOX *FOOTY', 'Fox Sports': 'FOX *SPORT',
+        'Sky Main Event': 'SKY *SPORTS? *MAIN', 'Sky F1': 'SKY *SPORTS? *(?:F *1|FORMULA)',
+        'Sky Premier League': 'SKY *SPORTS? *PREMIER', 'Sky Sports': 'SKY *SPORT',
+        'TNT Sport': 'TNT *SPORT|TNT *ULTIMATE', 'Main Event': 'MAIN *EVENT',
+        'EPL': r'\bEPL\b|PREMIER LEAGUE', 'NBC Sports': 'NBC *SPORT',
+        'Fox': r'\bFOX\b', 'ESPN': 'ESPN', 'Sportsnet': 'SPORTSNET',
+        'TSN': r'\bTSN', 'NFL': r'\bNFL', 'NBA': r'\bNBA', 'MLB': r'\bMLB',
+        'Love Nature': 'LOVE *NATURE', 'BBC Earth': 'BBC *EARTH',
+        'Discovery': 'DISCOVERY', 'Nat Geo': 'NAT *GEO|NATIONAL *GEOGRAPHIC',
+        'Insight': 'INULTRA|INSIGHT TV', 'Nature': 'NATURE|WILDLIFE|EARTH',
+        'FMC': 'FAMILY MOVIE CLASSICS|FMC', 'Cinemania': 'CINEMANIA',
+        'Movies': 'MOVIE|CINEMA|FILM', 'Sport': 'SPORT|CRICKET|RUGBY|F1',
+    }
+    counts = defaultdict(Counter)
+    for row in streams:
+        sid = int(row['stream_id'])
+        state = 'listed' if sid in known else 'suppressed' if sid in excluded else 'outside'
+        name = clean(row['name'])
+        group = names.get(str(row['category_id']), '')
+        both = name + ' ' + group
+        if not tag.search(both):
+            continue
+        if reject.search(both):
+            key = 'excluded'
+        elif not english.search(both):
+            key = 'language unconfirmed'
+        elif re.search(r'\b(?:24 7|247|RELAX|CHRISTMAS|HOLIDAY)\b', both):
+            key = 'loops or seasonal'
+        else:
+            key = next((label for label, regex in targets.items() if re.search(regex, name)), 'other')
+            if not tag.search(name):
+                key = 'group only: ' + key
+        counts[state][key] += 1
+    return dict(counts)
+
+
 def inspect_inventory(bucket, assets):
     rows = json.loads(assets[LIVE])
     groups, streams = provider_inventory()
     known = {int(row['stream_id']): row['category_id'] for row in rows}
     excluded = set(suppressed_ids(bucket, rows))
+    report({'uhd_review': uhd_inventory(groups, streams, known, excluded)})
     counts = defaultdict(Counter)
     for row in streams:
         sid = int(row['stream_id'])
