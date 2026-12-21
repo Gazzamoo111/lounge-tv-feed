@@ -290,7 +290,10 @@ def approved_production_policy(assets, rows, groups, streams):
             'Production category structure differs from the approved baseline')
     targets = {str(row['category_id']): row['category_name'] for row in categories}
     source_names = {str(row['category_id']): row['category_name'] for row in groups}
-    by_id = {row['stream_id']: str(row['category_id']) for row in rows}
+    # Keep the original provider group for channels curated into Golden Oldies.
+    origins = cleanup.get('golden_oldies_origins', {})
+    by_id = {row['stream_id']: (origins[str(row['stream_id'])] if str(row['category_id']) == '26' and origins
+                                else str(row['category_id'])) for row in rows}
     # Count only previously verified, retained provider IDs still present in the live inventory.
     for held in cleanup.get('standby', []):
         alt = held['row']
@@ -316,6 +319,7 @@ def approved_production_policy(assets, rows, groups, streams):
     return {
         'bucket': PROD, 'categories_sha256': sha(assets[CATEGORIES]), 'eventTarget': '25',
         'groups': mappings, 'minimumGroupCounts': floors, 'maxChanges': 100,
+        **({'protectedIds': [int(k) for k in origins]} if origins else {}),
     }
 
 
