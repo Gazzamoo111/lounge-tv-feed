@@ -291,8 +291,8 @@ def approved_production_policy(assets, rows, groups, streams):
     targets = {str(row['category_id']): row['category_name'] for row in categories}
     source_names = {str(row['category_id']): row['category_name'] for row in groups}
     # Keep the original provider group for channels curated into Golden Oldies.
-    origins = cleanup.get('golden_oldies_origins', {})
-    by_id = {row['stream_id']: (origins[str(row['stream_id'])] if str(row['category_id']) == '26' and origins
+    origins = {**cleanup.get('golden_oldies_origins', {}), **cleanup.get('popular_origins', {})}
+    by_id = {row['stream_id']: (origins[str(row['stream_id'])] if str(row['category_id']) in {'26', '27', '28'} and origins
                                 else str(row['category_id'])) for row in rows}
     # Count only previously verified, retained provider IDs still present in the live inventory.
     for held in cleanup.get('standby', []):
