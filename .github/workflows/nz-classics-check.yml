@@ -1,0 +1,57 @@
+name: NZ classic channel inventory check
+on:
+  push:
+    branches: [audit/nz-classics-20261221]
+    paths: ['.github/workflows/nz-classics-check.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: lounge-tv-xtream-production-refresh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: pip install boto3==1.42.78
+      - name: Check available catalogue metadata, counts only
+        env:
+          BEST_SYNC_ORIGIN: ${{ secrets.BEST_SYNC_ORIGIN }}
+          BEST_SYNC_USERNAME: ${{ secrets.BEST_SYNC_USERNAME }}
+          BEST_SYNC_PASSWORD: ${{ secrets.BEST_SYNC_PASSWORD }}
+          BEST_SYNC_ALLOW_HTTP: ${{ vars.BEST_SYNC_ALLOW_HTTP }}
+        run: |
+          cd scripts
+          python - <<'PY'
+          import importlib, re, unicodedata, urllib.parse
+          s=importlib.import_module('catalogue-sync')
+          try:
+              groups,rows=s.provider_inventory()
+          except Exception:
+              raise SystemExit('Provider inventory unavailable') from None
+          def clean(v):
+              return re.sub('[^a-z0-9]', '', unicodedata.normalize('NFKD',urllib.parse.unquote(str(v or ''))).lower())
+          cats={str(g['category_id']):clean(g['category_name']) for g in groups}
+          nz=[k for k,v in cats.items() if 'newzealand' in v or v.startswith('nz')]
+          counts=s.Counter()
+          for r in rows:
+              name=clean(r['name'])
+              epg=clean(r['epg_channel_id'])
+              icon=clean(str(r['stream_icon'] or '').split('?')[0].split('/')[-1])
+              local=str(r['category_id']) in nz or 'newzealand' in name or name.startswith('nz') or epg.endswith('nz')
+              if local: counts['nz']+=1
+              if local and re.search(r'00[89]|20[89]|jon|j0n',name+epg): counts['local_alt']+=1
+              if epg: counts['guide_ids']+=1
+              if 'jones' in cats.get(str(r['category_id']),''):counts['group']+=1
+              if any(re.search(r'j[o0]ne[s5z]',v) for v in [name,epg,icon]):
+                  counts['all_hits']+=1
+                  if local:counts['local_hits']+=1
+                  if any(k in name for k in ['indiana','bridget','jessica','daisy','jonesboro','tomjones','quincyjones','jonesandthesix','jonesv','jonestown','jonesb','jonesjr']):counts['other_titles']+=1
+                  else:
+                      counts['remaining']+=1
+                      if 'jones' in name:counts['named']+=1
+                      if 'jones' in epg:counts['guide']+=1
+                      if 'jonestoo' in name+epg or 'jones2' in name+epg:counts['second']+=1
+          print('AUDITED',len(groups),len(rows),dict(counts))
+          PY
