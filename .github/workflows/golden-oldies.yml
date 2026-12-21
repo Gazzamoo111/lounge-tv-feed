@@ -1,52 +1,92 @@
-name: Golden Oldies catalogue preview
+name: Golden Oldies category
 on:
+  workflow_dispatch:
   push:
-    branches: [feature/golden-oldies]
-    paths: ['.github/workflows/golden-oldies.yml']
+    branches: [feature/golden-oldies, main]
+    paths: ['scripts/golden_oldies.py', 'scripts/test_lineup.py', '.github/workflows/golden-oldies.yml']
 permissions:
   contents: read
+concurrency:
+  group: lounge-tv-best-catalogue-production
+  cancel-in-progress: false
 jobs:
-  preview:
-    environment: lounge-tv-xtream-production-refresh
+  prepare:
+    if: github.ref != 'refs/heads/main' || contains(github.event.head_commit.message, '[golden-oldies-live]')
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    environment: lounge-tv-xtream-production-refresh
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - run: pip install boto3==1.42.78 cryptography==46.0.3
-      - name: Inspect channel labels privately
+      - run: python scripts/test_lineup.py
+      - run: python scripts/golden_oldies.py prepare
         env:
           R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
-        run: |
-          cd scripts
-          python - <<'PY'
-          import importlib,json,os,zlib,base64
-          from cryptography.hazmat.primitives import hashes,serialization
-          from cryptography.hazmat.primitives.asymmetric import padding
-          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-          c=importlib.import_module('catalogue-cleanup')
-          s=c.sync
-          r=c.client()
-          p,_=s.active(r,s.PROD)
-          a=s.catalogue(r,s.PROD,p['release'])
-          rows=json.loads(a[s.LIVE])
-          data=[[i,x['category_id'],x['name']] for i,x in enumerate(rows) if str(x['category_id'])!='25' and '://' not in x['name']]
-          key=os.urandom(32)
-          pub=serialization.load_pem_public_key(b"""-----BEGIN PUBLIC KEY-----
-          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAtWJf0eznPoRVSHNW5bHs
-          UF1ZyMf7s/cJNJTyKLIOQGdxYy0rmuTxgPNU89oWAqpzWdnNTvffeWaVFzI0fsn/
-          GyET8JMvBFyACqU1iwmYXOpIMh7HubBSHwbaJnk0wZwuBabyQRzp7AJKiNtuX5er
-          Svxf4RDRGW7c5Ku0PzV76VrqkqrxK4UfaqdVT/Oiwzu99KvQbFb+vo/ubPU8QB8/
-          A+JywyprcgmWGKR+vmCwlJisNGd/L2DqbPN/CP/HPCaQWRRFfZo03iFJF2i+R8ew
-          O6QKdivcesPuIsOnNlt17djZRM/AIcvBA57zgnFlCgHkGWVUJ91mbEZbX8qqOH0i
-          MkivtzQkqbjGALS47IKqS9zGlHEVXwpysfre9iN6E7eOd9yJK8abFSwdodIZFuFu
-          +C1ycCXcw8rtoftx2txG2/cqGKni1dTkUBg7rjcf9c5VYhSmaDrGaUoJhpzGDR1d
-          nPWHpDRkOfPZyqz8QgIU07fSDRado/ZNpu/YSpkBG67JAgMBAAE=
-          -----END PUBLIC KEY-----""")
-          wrap=pub.encrypt(key,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None))
-          out=base64.b64encode(wrap+AESGCM(key).encrypt(bytes(12),zlib.compress(json.dumps([s.sha(a[s.LIVE]),json.loads(a[s.CATEGORIES]),data]).encode()),None)).decode()
-          for i in range(0,len(out),3800): print('PREVIEW_DATA',out[i:i+3800])
-          PY
+          LTV_CATALOGUE_D1_TOKEN: ${{ secrets.LTV_CATALOGUE_D1_TOKEN }}
+          BEST_SYNC_ORIGIN: ${{ secrets.BEST_SYNC_ORIGIN }}
+          BEST_SYNC_USERNAME: ${{ secrets.BEST_SYNC_USERNAME }}
+          BEST_SYNC_PASSWORD: ${{ secrets.BEST_SYNC_PASSWORD }}
+          BEST_SYNC_ALLOW_HTTP: ${{ vars.BEST_SYNC_ALLOW_HTTP }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-cleanup-candidate
+          path: cleanup.bundle
+          retention-days: 1
+  qa:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: lounge-tv-xtream-qa-refresh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: encrypted-cleanup-candidate
+      - run: pip install boto3==1.42.78 cryptography==46.0.3
+      - run: python scripts/golden_oldies.py qa
+        env:
+          R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
+          LTV_CATALOGUE_D1_TOKEN: ${{ secrets.LTV_CATALOGUE_D1_TOKEN }}
+  publish:
+    if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[golden-oldies-live]')
+    needs: qa
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: lounge-tv-xtream-production-refresh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: encrypted-cleanup-candidate
+      - run: pip install boto3==1.42.78 cryptography==46.0.3
+      - run: |
+          python scripts/golden_oldies.py publish
+          python scripts/catalogue-sync.py --target production --mode daily --operation inspect
+        env:
+          R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
+          LTV_CATALOGUE_D1_TOKEN: ${{ secrets.LTV_CATALOGUE_D1_TOKEN }}
+          BEST_SYNC_ORIGIN: ${{ secrets.BEST_SYNC_ORIGIN }}
+          BEST_SYNC_USERNAME: ${{ secrets.BEST_SYNC_USERNAME }}
+          BEST_SYNC_PASSWORD: ${{ secrets.BEST_SYNC_PASSWORD }}
+          BEST_SYNC_ALLOW_HTTP: ${{ vars.BEST_SYNC_ALLOW_HTTP }}
