@@ -173,7 +173,7 @@ def provider_inventory():
     streams = fetch('get_live_streams')
     return (
         [{key: row[key] for key in ('category_id', 'category_name')} for row in groups],
-        [{key: row[key] for key in ('category_id', 'stream_id', 'name')} for row in streams],
+        [{key: row.get(key) for key in ('category_id', 'stream_id', 'name', 'epg_channel_id', 'stream_icon')} for row in streams],
     )
 
 
