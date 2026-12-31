@@ -20,6 +20,10 @@ def reviewed_snapshot(client,bucket,pointer,mode):
     names={(x['category_id'],x['name'].casefold()) for x in rows}
     groups=defaultdict(list)
     for x in rows:groups[x['category_id']].append(x)
+    missing={x['stream_id'] for x in plan['missing']}
+    print('LIVE absent from provider comparison by category',
+          {k:sum(x['stream_id'] in missing for x in b) for k,b in groups.items()},flush=True)
+    print('LIVE unique absent',len(known & missing),flush=True)
     # Retain all existing cross-category placements and the exact existing M3U blocks.
     proposed={x['stream_id'] for x in plan['additions']}
     blocks=re.split(rb'(?m)(?=^#EXTINF:)',changed[sync.PLAYLIST])[1:]
