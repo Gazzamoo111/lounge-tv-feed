@@ -2,7 +2,7 @@ name: Live TV isolated QA
 on:
   push:
     branches: [qa/live-review-20270101]
-    paths: ['.github/workflows/live-review.yml','scripts/qa3.py']
+    paths: ['.github/workflows/live-review.yml','scripts/daily.py']
 permissions:
   contents: read
 concurrency:
@@ -18,12 +18,8 @@ jobs:
         with:
           persist-credentials: false
       - run: pip install boto3==1.42.78 cryptography==46.0.3
-      - run: python scripts/qa3.py prepare
+      - run: python scripts/daily.py prepare
         env:
-          BEST_SYNC_ORIGIN: ${{ secrets.BEST_SYNC_ORIGIN }}
-          BEST_SYNC_USERNAME: ${{ secrets.BEST_SYNC_USERNAME }}
-          BEST_SYNC_PASSWORD: ${{ secrets.BEST_SYNC_PASSWORD }}
-          BEST_SYNC_ALLOW_HTTP: ${{ vars.BEST_SYNC_ALLOW_HTTP }}
           R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
@@ -46,7 +42,7 @@ jobs:
         with:
           name: private-tv-review
       - run: pip install boto3==1.42.78 cryptography==46.0.3
-      - run: python scripts/qa3.py qa
+      - run: python scripts/daily.py qa
         env:
           R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
