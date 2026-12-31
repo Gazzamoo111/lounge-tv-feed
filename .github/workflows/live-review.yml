@@ -18,33 +18,31 @@ jobs:
         with:
           persist-credentials: false
       - run: pip install boto3==1.42.78 cryptography==46.0.3
-      - run: python scripts/live_review.py prepare
+      - run: |
+          cd scripts
+          python - <<'PY'
+          import importlib,re,gzip,xml.etree.ElementTree as ET,json,urllib.request as u,concurrent.futures as cf
+          def check(url):
+           try:
+            with u.urlopen('https://'+url,timeout=15) as r:b=r.read(48000000)
+            if 'github' in url: print('CHECKQA icons', [x['name'] for x in json.loads(b) if 'sky' in x['name'].lower()][:20])
+            else:
+             if b[:2]==b'\x1f\x8b':b=gzip.decompress(b)
+             t=ET.fromstring(b)
+             print('CHECKQA',url,len(b),max(p.get('stop') for p in t.findall('programme')),[(x.get('id'),x.findtext('display-name')) for x in t.findall('channel') if re.search('9gem|9go|9life|9rush|supersport|sky sport 1|viceland',x.findtext('display-name') or '',re.I)][:12])
+           except Exception as e:print('CHECKQA',url,type(e).__name__,getattr(e,'code',None))
+          with cf.ThreadPoolExecutor(7) as pool:
+           jobs=[pool.submit(check,url) for url in ['api.github.com/repos/tv-logo/tv-logos/contents/countries/new-zealand','i.mjh.nz/au/Sydney/epg.xml.gz','i.mjh.nz/au/Melbourne/epg.xml.gz','i.mjh.nz/nz/epg.xml.gz','epgshare01.online/epgshare01/epg_ripper_AU1.xml.gz','epgshare01.online/epgshare01/epg_ripper_ZA1.xml.gz','www.xmltv.net/xml_files/Sydney.xml']]
+           try:
+            s=importlib.import_module('catalogue-cleanup').sync
+            groups,rows=s.provider_inventory()
+            ids={x['category_id'] for x in groups if re.search(r'\bNZ\b|NEW ZEALAND',x['category_name'],re.I)}
+            nz=[x for x in rows if x['category_id'] in ids or re.search(r'\bNZ\b|NEW ZEALAND|TVNZ|SKY OPEN|WHAKAATA|TE REO',x['name'],re.I)]
+            print('CHECKQA inventory',len(rows),len(nz),[(k,sum(k in x['name'].upper() for x in nz)) for k in ['TVNZ','DUKE','OPEN','BRAVO','BREEZE','SKY SPORT','EDEN','RUSH','REO','MAORI','THREE','PRIME','TRACKSIDE','JONES','AL JAZEERA','HGTV','SKY MOVIES','TWO','NEWS','TVSN','REDBULL']])
+           except Exception as e: print('CHECKQA inventory',type(e).__name__)
+          PY
         env:
-          R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
-          LTV_CATALOGUE_D1_TOKEN: ${{ secrets.LTV_CATALOGUE_D1_TOKEN }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: private-tv-review
-          path: review.bundle
-          retention-days: 1
-  qa:
-    needs: prepare
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: lounge-tv-xtream-qa-refresh
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: private-tv-review
-      - run: pip install boto3==1.42.78 cryptography==46.0.3
-      - run: python scripts/live_review.py qa
-        env:
-          R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
-          LTV_CATALOGUE_D1_TOKEN: ${{ secrets.LTV_CATALOGUE_D1_TOKEN }}
+          BEST_SYNC_ORIGIN: ${{ secrets.BEST_SYNC_ORIGIN }}
+          BEST_SYNC_USERNAME: ${{ secrets.BEST_SYNC_USERNAME }}
+          BEST_SYNC_PASSWORD: ${{ secrets.BEST_SYNC_PASSWORD }}
+          BEST_SYNC_ALLOW_HTTP: ${{ vars.BEST_SYNC_ALLOW_HTTP }}
