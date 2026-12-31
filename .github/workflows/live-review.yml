@@ -29,10 +29,10 @@ jobs:
             else:
              if b[:2]==b'\x1f\x8b':b=gzip.decompress(b)
              t=ET.fromstring(b)
-             print('CHECKQA',url,len(b),max(p.get('stop') for p in t.findall('programme')),[(x.get('id'),x.findtext('display-name')) for x in t.findall('channel') if re.search('(^SS|rugby|cricket|grandstand|blitz|variety|bein sports|viceland|red bull|tvsn|sky racing|sky sport|sky news|world news)',x.findtext('display-name') or '',re.I)])
+             print('CHECKQA',url,len(b),max(p.get('stop') for p in t.findall('programme')),[(x.get('id'),x.findtext('display-name'),next((p.get('start') for p in t.findall('programme') if p.get('channel')==x.get('id')),None)) for x in t.findall('channel') if re.search('(^SS|rugby|cricket|grandstand|blitz|variety|golf|motorsport|tennis|psl|maximo|viceland|sky racing|TVSN)',x.findtext('display-name') or '',re.I)])
            except Exception as e:print('CHECKQA',url,type(e).__name__,getattr(e,'code',None))
           with cf.ThreadPoolExecutor(7) as pool:
-           jobs=[pool.submit(check,url) for url in ['epg.pw/xmltv/epg_ZA.xml.gz','epg.pw/xmltv/epg_NZ.xml.gz','epg.pw/xmltv/epg_AU.xml.gz']]
+           jobs=[pool.submit(check,url) for url in ['epg.pw/xmltv/epg_ZA.xml.gz','epg.pw/xmltv/epg_AU.xml.gz']]
           
           PY
         env:
