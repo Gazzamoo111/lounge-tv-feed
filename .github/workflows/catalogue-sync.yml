@@ -33,7 +33,7 @@ jobs:
     if: >-
       (github.event_name != 'schedule' || vars.LTV_BEST_CATALOGUE_SYNC == 'enabled') &&
       (github.event_name != 'push' || github.ref != 'refs/heads/main' ||
-      contains(github.event.head_commit.message, '[catalogue-prod-publish]'))
+      contains(github.event.head_commit.message, '[catalogue-prod-validate]') || contains(github.event.head_commit.message, '[catalogue-prod-publish]'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: ${{ (inputs.target == 'qa' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[catalogue-qa-baseline]'))) && 'lounge-tv-xtream-qa-refresh' || 'lounge-tv-xtream-production-refresh' }}
@@ -69,5 +69,5 @@ jobs:
             echo "Production catalogue publication is disabled."
             exit 1
           fi
-          python scripts/catalogue-sync.py --target "$TARGET" --mode "$MODE" \
+          python scripts/reviewed_sync.py --target "$TARGET" --mode "$MODE" \
             --operation "$OPERATION" --expected-release "$EXPECTED_RELEASE"
