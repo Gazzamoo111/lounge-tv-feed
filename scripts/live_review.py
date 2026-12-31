@@ -130,47 +130,119 @@ def playlist(assets,rows,ordered,labels):
     assert len(routes.findall(output[sync.PLAYLIST]))==len(ordered)
     return output[sync.PLAYLIST]
 
+def revise(rows,guide):
+    import unicodedata
+    assert hashlib.sha256(json.dumps(rows,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()=='84305c4992146cbece1f745bd7025990c67285e4442ccfaf274376add86c06a6'
+    groups=collections.defaultdict(list)
+    for r in rows:groups[r['category_id']].append(r)
+    def sid(r):return r['stream_id']
+    def gid(r):return r['epg_channel_id']
+    schedules=collections.defaultdict(dict)
+    start=stamp_utc('20270101010000 +1300').timestamp()
+    for _,p in ET.iterparse(io.BytesIO(gzip.decompress(guide))):
+        if p.tag!='programme':continue
+        a,b=stamp_utc(p.get('start')).timestamp(),stamp_utc(p.get('stop')).timestamp()
+        if start<=a<start+86400:
+            title=re.sub(r'\s*\(\d{4}\)$','',p.findtext('title') or '').casefold().split(' - ')[0].strip()
+            schedules[p.get('channel')][(a,b)]=title
+        p.clear()
+    def norm(r):
+        s=unicodedata.normalize('NFKD',r['name']).encode('ascii','ignore').decode().upper().strip()
+        s=re.sub(r'^(?:TV|PRIME|UK-NOWTV|D\+|US|UK)\s*\|\s*','',s)
+        place=re.search(r'\((US|UK|AU|NZ)\)$',s)
+        s=re.sub(r'\s*\((US|UK|AU|NZ)\)$','',s)
+        s=re.sub(r'\s+(HDTV|FHD|HD|RAW|SD|HEVC)$','',s.strip())
+        s=re.sub(r'\bJUNIOR\b','JR',s)
+        s=re.sub(r'[^A-Z0-9+]','',s)
+        mapping={'DISCOVERYFAMILYCHANNEL':'DISCOVERYFAMILY','DISCOVERYCHANNEL':'DISCOVERY','DISCOVERYCHANNELWEST':'DISCOVERYWEST','SKYCINEMASCIFIHORROR':'SKYCINEMASCIFI','SKYCINEMASELECTFEELGOOD':'SKYCINEMASELECT','FXMOVIECHANNEL':'FXM','NATIONALGEOGRAPHIC':'NATGEO','NATIONALGEO':'NATGEO','SKYSPORTSPL':'SKYSPORTSPREMIERLEAGUE','SKYSPORTSNEWSHQ':'SKYSPORTSNEWS','SKYSPORTS+':'SKYSPORTSPLUS','SYFYHD':'SYFY'}
+        s=re.sub('^SKYSPORT(?!S)','SKYSPORTS',s)
+        return mapping.get(s,s),place[1] if place else ''
+    def alike(x,y):
+        a,b=schedules[gid(x)],schedules[gid(y)]
+        if gid(x) and gid(x)==gid(y):return True
+        shared=a.keys()&b.keys()
+        return len(shared)>=4 and len(shared)>=.85*max(len(a),len(b)) and sum(a[k]==b[k] for k in shared)>=.75*len(shared)
+    held={};parked={}
+    def hold(x,y):
+        assert sid(x)!=sid(y)
+        held[sid(x)]=sid(y)
+    # Positions are protected by the exact QA source digest above.
+    for cat,rules in {
+       '11':{7:[8,9,163],10:[11],2:[162],165:[12],0:[167],19:[14],25:[18,26],35:[31,32,36],34:[33],38:[37],46:[43,44],50:[49],79:[80],62:[60,61],65:[58,66],76:[69,70],86:[84,87],85:[59],95:[94],108:[107],131:[130],136:[135],112:[111]},
+       '13':{0:[1],3:[5],6:[7],48:[13,15],16:[18],24:[27],45:[46],51:[52,58],56:[57]},
+       '14':{0:[3],4:[15],6:[7],9:[10,58],11:[14,59],5:[57],16:[122],72:[60],96:[62],48:[49]},
+       '31':{0:[24],1:[17,18,28],2:[33],3:[21],4:[22],5:[23],6:[26,35],8:[30],9:[29],14:[20],16:[25],27:[36,38]},
+       '5':{6:[5],45:[44],109:[108],113:[112],119:[118],120:[122]},
+       '8':{86:[87]},
+    }.items():
+        for j,alts in rules.items():
+            for k in alts:hold(groups[cat][k],groups[cat][j])
+    for j in range(34,43):parked[sid(groups['13'][j])]='numbered, unverified'
+    for cat,b in groups.items():
+        if cat in ('7','25'):continue
+        buckets=collections.defaultdict(list)
+        for x in b:
+            if sid(x) in held or sid(x) in parked:continue
+            slots=schedules[gid(x)]
+            if slots and set(slots.values())=={'channel no longer available'}:
+                parked[sid(x)]='unavailable guide slate'
+                continue
+            buckets[norm(x)[0]].append(x)
+        for family in buckets.values():
+            chosen=[]
+            for x in sorted(family,key=lambda x:(bool(schedules[gid(x)]),bool(norm(x)[1]),bool(x['stream_icon'])),reverse=True):
+                country=norm(x)[1]
+                for y in chosen:
+                    other=norm(y)[1]
+                    if country and other and country!=other:continue
+                    same_brand=country==other and cat in ('5','6','15','18','19','20','21','22','23')
+                    if alike(x,y) or same_brand or (not country and not other and x['stream_icon'] and x['stream_icon']==y['stream_icon']):
+                        hold(x,y)
+                        break
+                else:chosen.append(x)
+    byid={sid(x):x for x in rows}
+    def primary(i):
+        seen=set()
+        while i in held:
+            assert i not in seen
+            seen.add(i);i=held[i]
+        assert i not in parked
+        return byid[i]
+    for i in list(held):held[i]=sid(primary(i))
+    visible={k:[x for x in b if sid(x) not in held and sid(x) not in parked] for k,b in groups.items()}
+    def select(cat,indices):
+        return [primary(sid(groups[str(cat)][i])) for i in indices]
+    def unique(b):return list({sid(x):x for x in b}.values())
+    # Lead with recognisable programmes across genres. Preserve specialist placements.
+    us=lambda *items:select(27,items)
+    uk=lambda *items:select(28,items)
+    movie=lambda *items:select(11,items)
+    kids=lambda *items:select(13,items)
+    doc=lambda *items:select(14,items)
+    american=us(0,1,2,3,9)+movie(43,31,58,126,108)+us(5,6,8,15,16,17,10,11,13,14,4)+select(7,[44,85,120])+us(18,19,20,21,22,23,24)+select(6,[77,35,36])+us(26)+movie(25,16,29,41,47,53,60,63,69,71,124,156)+select(26,[4,3])+us(7,25)+select(5,[11,16,66,109,120,124,85,63])+kids(3,6,14,50,45,53)+movie(86)+us(12,29,30,31)+doc(20,48,179,185,76)+us(27,28,32)
+    british=uk(0,1,2,3,4,5,6,8,14,28)+movie(5,3,7)+uk(15,12,13,19,32)+kids(59)+uk(16,7,20,21,22,23,9,10,11)+select(31,[7,8,9,14,16])+movie(0,1,2,4,10,109,122)+uk(24,25,26,27)+select(3,[30,32,36,43,10,21,9,18])+kids(9,48,51,16,29,32,54)+uk(18,29,30,31)+doc(30,26,16,84,96,178,163,131)+uk(17,33)
+    for cat,items in [('27',american),('28',british)]:
+        picked=unique(items+groups[cat])
+        assert len(picked)>=60
+        visible[cat]=[dict(x,category_id=cat) for x in picked]
+    # Surface a mix of affiliates with guide data. Keep every regional feed.
+    lead=select(7,[22,44,85,120,158,180])
+    visible['7']=unique(lead+sorted(groups['7'],key=lambda r:not schedules[gid(r)]))
+    visible['11']=unique(movie(5,3,7,1,19,25,35,46,65,126,108)+visible['11'])
+    final=[r for b in visible.values() for r in b]
+    assert all(b and len({sid(x) for x in b})==len(b) for b in visible.values())
+    assert all(len({x['name'].casefold() for x in visible[c]})==len(visible[c]) for c in ('27','28'))
+    uniqueids={sid(x) for x in final}
+    assert uniqueids==set(byid)-held.keys()-parked.keys()
+    assert all(gid(x)==gid(byid[sid(x)]) for x in final)
+    assert visible['25']==groups['25'] and len(visible['7'])==181
+    print('QA comparison',len(uniqueids),len(held),len(parked),len(visible['27']),len(visible['28']),flush=True)
+    return visible,final,{i:sid(primary(i)) for i in held},parked
+
+
 def prepare(r):
-    # Read immutable production inputs only. Use the existing encrypted transfer.
-    prefix='releases/vcat-cleanup-36-50768579049-1/'
-    raw,menu,template=[sync.get(r,sync.PROD,prefix+k)[0] for k in (sync.LIVE,sync.CATEGORIES,sync.PLAYLIST)]
-    guide=sync.get(r,sync.PROD,'releases/vepg-auto-52942623484-1/epg/guide.xml.gz')[0]
-    cats,out,groups,labels,held=build(raw,menu,guide)
-    assert sync.sha(sync.encode(out))=='84305c4992146cbece1f745bd7025990c67285e4442ccfaf274376add86c06a6'
-    m3u=playlist({sync.PLAYLIST:template},json.loads(raw),out,labels)
-    data={sync.LIVE:sync.encode(out),sync.CATEGORIES:sync.encode(cats),sync.PLAYLIST:m3u,
-          'review/alternates.json':sync.encode(held)}
-    for k,b in groups.items():data[f'catalog/by-category/{k}.json']=sync.encode(b)
-    tree=ET.fromstring(gzip.decompress(guide))
-    ids=collections.defaultdict(set)
-    for row in out:
-        if row['epg_channel_id']:ids[row['epg_channel_id']].add(row['name'])
-    for ch in tree.findall('channel'):
-        choices=ids.get(ch.get('id'),set())
-        if len(choices)==1:ch.find('display-name').text=next(iter(choices))
-    data['epg/guide.xml.gz']=gzip.compress(ET.tostring(tree,encoding='utf-8',xml_declaration=True),mtime=0)
-    short=collections.defaultdict(list)
-    now=time.time()
-    def field(p,k):return base64.b64encode((p.findtext(k) or '').encode()).decode()
-    for p in tree.findall('programme'):
-        k=p.get('channel')
-        if k not in ids or len(short[k])>=60:continue
-        en=stamp_utc(p.get('stop'))
-        if en.timestamp()<=now:continue
-        st=stamp_utc(p.get('start'))
-        short[k].append(dict(id=str(len(short[k])+1),epg_id=k,title=field(p,'title'),description=field(p,'desc'),
-          start=st.strftime('%Y-%m-%d %H:%M:%S'),end=en.strftime('%Y-%m-%d %H:%M:%S'),
-          start_timestamp=int(st.timestamp()),stop_timestamp=int(en.timestamp()),has_archive=0))
-    for row in out:
-        gid=row['epg_channel_id']
-        if gid:data['epg/short/'+str(row['stream_id'])+'.json']=gzip.compress(sync.encode({'epg_listings':short[gid]}),mtime=0)
-    assert all(short[k] for k in sync.FREEVIEW.values())
-    assert sum(bool(short[k]) for k in ids)>900
-    buf=io.BytesIO()
-    with zipfile.ZipFile(buf,'w',compression=zipfile.ZIP_DEFLATED) as z:
-        for k,v in data.items():z.writestr(k,v)
-    Path('review.bundle').write_bytes(cleanup.bundle_cipher().encrypt(buf.getvalue()))
-    print('Validated inputs and compiled',len(out),len(groups),len(held),len(data),flush=True)
+    # No write or export from production. QA builds from its own immutable assets.
+    Path('review.bundle').write_bytes(cleanup.bundle_cipher().encrypt(b'vqa-live-52959616411-1'))
 
 @functools.lru_cache(None)
 def stamp_utc(s):
@@ -179,18 +251,24 @@ def stamp_utc(s):
 def deploy(r):
     qa=sync.QA
     old,tag=sync.active(r,qa)
-    assert old['release']=='vcat-sync-45779433008-1' and old['epg_release']=='vqa-freeview-45136607167-1'
-    with zipfile.ZipFile(io.BytesIO(cleanup.bundle_cipher().decrypt(Path('review.bundle').read_bytes()))) as z:
-        data={k:z.read(k) for k in z.namelist()}
-    rows=json.loads(data[sync.LIVE])
-    assert len(rows)==12471 and len(json.loads(data[sync.CATEGORIES]))==30
-    assert sync.sha(data[sync.LIVE])=='84305c4992146cbece1f745bd7025990c67285e4442ccfaf274376add86c06a6'
-    assert len(data)<2000 and sum(map(len,data.values()))<64000000
+    baseline=cleanup.bundle_cipher().decrypt(Path('review.bundle').read_bytes()).decode()
+    assert old['release']==old['epg_release']==baseline=='vqa-live-52959616411-1'
+    backup=sync.catalogue(r,qa,baseline)
+    previousGuide=sync.get(r,qa,'releases/'+baseline+'/epg/guide.xml.gz')[0]
+    original=json.loads(backup[sync.LIVE])
+    groups,rows,held,parked=revise(original,previousGuide)
+    assert len(rows)==12341 and len(held)==201 and len(parked)==13
+    cats=json.loads(backup[sync.CATEGORIES])
+    labels={c['category_id']:c['category_name'] for c in cats}
+    assert list(groups)==list(labels)
+    template=playlist(backup,original,rows,labels)
+    assert template.count(b'{{USER}}')>=len(rows)
+    data={sync.LIVE:sync.encode(rows),sync.CATEGORIES:backup[sync.CATEGORIES],sync.PLAYLIST:template,
+          'review/alternates.json':sync.encode(held),'review/parked.json':sync.encode(parked)}
+    for k,b in groups.items():data[f'catalog/by-category/{k}.json']=sync.encode(b)
+    assert sum(map(len,data.values()))<64000000
     release='vqa-live-'+os.environ['GITHUB_RUN_ID']+'-'+os.environ['GITHUB_RUN_ATTEMPT']
     root='releases/'+release+'/'
-    backup=sync.catalogue(r,qa,old['release'])
-    previousGuide=sync.get(r,qa,'releases/'+old['epg_release']+'/epg/guide.xml.gz')[0]
-    assert gzip.decompress(previousGuide) and json.loads(backup[sync.LIVE])
     data['review/rollback.json']=sync.encode(dict(pointer=old,hashes={k:sync.sha(v) for k,v in backup.items()},guide=sync.sha(previousGuide)))
     def stage(k):
         opts={'ContentType':'application/json'}
@@ -205,16 +283,17 @@ def deploy(r):
     def registry():return {x['stream_id'] for x in sync.d1(qa,'SELECT stream_id FROM stream_ids')}
     known=registry()
     missing=[x for x in rows if x['stream_id'] not in known]
-    assert len(missing)<=1 and all(x['category_id']=='26' for x in missing)
-    if missing:sync.register(qa,missing)
+    assert not missing
     assert {x['stream_id'] for x in rows}<=registry()
     assert sync.active(r,qa)==(old,tag)
-    new=dict(old,release=release,epg_release=release,previous_epg_release=old['epg_release'])
+    new=dict(old,release=release)
     try:
         sync.put_json(r,qa,sync.POINTER,new,IfMatch=tag)
         assert sync.active(r,qa)[0]==new
-        for k in (sync.LIVE,sync.CATEGORIES,sync.PLAYLIST,'epg/guide.xml.gz','review/rollback.json'):
+        for k in (sync.LIVE,sync.CATEGORIES,sync.PLAYLIST,'review/rollback.json'):
             assert sync.get(r,qa,root+k)[0]==data[k]
+        assert sync.get(r,qa,'releases/'+baseline+'/epg/guide.xml.gz')[0]==previousGuide
+        assert sync.catalogue(r,qa,release)=={k:v for k,v in data.items() if k.startswith('catalog/')}
         print('QA active, registry and rollback verified',release,flush=True)
     except Exception:
         current,etag=sync.active(r,qa)
