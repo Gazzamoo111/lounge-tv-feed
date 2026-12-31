@@ -46,6 +46,42 @@ def consolidate_more(v):
     assert len(held)<150
     return held
 
+def playlist(assets,rows,ordered,labels):
+    output={}
+    require=sync.require
+    header,*blocks=re.split(rb'(?m)(?=^#EXTINF:)',assets[sync.PLAYLIST])
+    routes=re.compile(rb'^\{\{BASE\}\}/live/\{\{USER\}\}/\{\{PASS\}\}/(\d+)\.(?:ts|mpd|m3u8)\r?$',re.M)
+    entries={int(routes.search(b)[1]):b for b in blocks}
+    require(len(blocks)==len(rows) and set(entries)=={r['stream_id'] for r in rows},'Ambiguous playlist routes')
+    def block(row):
+        first,sep,rest=entries[row['stream_id']].partition(b'\n')
+        title=row['name'].encode()
+        require(b'\n' not in title and b'\r' not in title,'Invalid label')
+        group=html.escape(labels[str(row['category_id'])],quote=True).encode()
+        attr=html.escape(row['name'],quote=True).encode()
+        first,n=re.subn(rb'group-title="[^"]*"',lambda _:b'group-title="'+group+b'"',first)
+        require(n==1,'Missing playlist category')
+        first=re.sub(rb'tvg-name="[^"]*"',lambda _:b'tvg-name="'+attr+b'"',first)
+        gid=html.escape(row['epg_channel_id'],quote=True).encode()
+        first=re.sub(rb'tvg-id="[^"]*"',lambda _:b'tvg-id="'+gid+b'"',first)
+        if row['stream_icon'].startswith('https://') and row['category_id'] in ('1','29'):
+            logo=html.escape(row['stream_icon'],quote=True).encode()
+            first,n=re.subn(rb'tvg-logo="[^"]*"',lambda _:b'tvg-logo="'+logo+b'"',first)
+            if not n:first=first.replace(b'group-title=',b'tvg-logo="'+logo+b'" group-title=',1)
+        # Locate the first delimiter outside quoted XMLTV attributes.
+        quoted=False
+        for i,ch in enumerate(first):
+            if ch==34:quoted=not quoted
+            if ch==44 and not quoted:
+                require(b'group-title="' in first[:i],'Unexpected attribute order')
+                return first[:i+1]+title+(b'\r' if first.endswith(b'\r') else b'')+sep+rest
+        raise sync.SyncError('No playlist label delimiter')
+    output[sync.PLAYLIST]=header+b''.join(block(x) for x in ordered)
+
+    assert output[sync.PLAYLIST].count(b'#EXTINF:')==len(ordered)
+    assert len(routes.findall(output[sync.PLAYLIST]))==len(ordered)
+    return output[sync.PLAYLIST]
+
 def publish(r):
     qa=sync.QA
     old,tag=sync.active(r,qa)
@@ -67,7 +103,7 @@ def publish(r):
     if initial:
         labels={x['category_id']:x['category_name'] for x in json.loads(backup[sync.CATEGORIES])}
         assert list(labels)==list(v)
-        template=qa3.playlist(backup,original,rows,labels)
+        template=playlist(backup,original,rows,labels)
         data.update({sync.LIVE:sync.encode(rows),sync.PLAYLIST:template,sync.CATEGORIES:backup[sync.CATEGORIES]})
         for k,b in v.items():data['catalog/by-category/'+k+'.json']=sync.encode(b)
         for name in ['alternates','parked']:
