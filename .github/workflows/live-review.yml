@@ -25,20 +25,22 @@ jobs:
           def check(url):
            try:
             with u.urlopen('https://'+url,timeout=15) as r:b=r.read(48000000)
-            if 'github' in url: print('CHECKQA icons', [x['name'] for x in json.loads(b) if 'sky' in x['name'].lower()][:20])
+            if 'github' in url: print('CHECKQA icons', [x['name'] for x in json.loads(b) if 'sky-sport' in x['name'].lower()])
             else:
              if b[:2]==b'\x1f\x8b':b=gzip.decompress(b)
              t=ET.fromstring(b)
-             print('CHECKQA',url,len(b),max(p.get('stop') for p in t.findall('programme')),[(x.get('id'),x.findtext('display-name')) for x in t.findall('channel') if re.search('9gem|9go|9life|9rush|supersport|sky sport 1|viceland',x.findtext('display-name') or '',re.I)][:12])
+             print('CHECKQA',url,len(b),max(p.get('stop') for p in t.findall('programme')),[(x.get('id'),x.findtext('display-name')) for x in t.findall('channel') if re.search('duke|eden|rush|trackside|prime|open|tvnz|viceland|sbs vic|sky racing|tvsn|10 shake|ABC news|al jazeera|maori|sky sport|te reo|nz|three|whakaata|beIN',x.findtext('display-name') or '',re.I)])
            except Exception as e:print('CHECKQA',url,type(e).__name__,getattr(e,'code',None))
           with cf.ThreadPoolExecutor(7) as pool:
-           jobs=[pool.submit(check,url) for url in ['api.github.com/repos/tv-logo/tv-logos/contents/countries/new-zealand','i.mjh.nz/au/Sydney/epg.xml.gz','i.mjh.nz/au/Melbourne/epg.xml.gz','i.mjh.nz/nz/epg.xml.gz','epgshare01.online/epgshare01/epg_ripper_AU1.xml.gz','epgshare01.online/epgshare01/epg_ripper_ZA1.xml.gz','www.xmltv.net/xml_files/Sydney.xml']]
+           jobs=[pool.submit(check,url) for url in ['api.github.com/repos/tv-logo/tv-logos/contents/countries/new-zealand','i.mjh.nz/au/Sydney/epg.xml.gz','i.mjh.nz/au/Melbourne/epg.xml.gz','i.mjh.nz/nz/epg.xml.gz','i.mjh.nz/au/Perth/epg.xml.gz']]
            try:
             s=importlib.import_module('catalogue-cleanup').sync
             groups,rows=s.provider_inventory()
             ids={x['category_id'] for x in groups if re.search(r'\bNZ\b|NEW ZEALAND',x['category_name'],re.I)}
             nz=[x for x in rows if x['category_id'] in ids or re.search(r'\bNZ\b|NEW ZEALAND|TVNZ|SKY OPEN|WHAKAATA|TE REO',x['name'],re.I)]
-            print('CHECKQA inventory',len(rows),len(nz),[(k,sum(k in x['name'].upper() for x in nz)) for k in ['TVNZ','DUKE','OPEN','BRAVO','BREEZE','SKY SPORT','EDEN','RUSH','REO','MAORI','THREE','PRIME','TRACKSIDE','JONES','AL JAZEERA','HGTV','SKY MOVIES','TWO','NEWS','TVSN','REDBULL']])
+            for term in ['DUKE','EDEN','RUSH','TRACKSIDE','TVNZ','PRIME','AL JAZEERA','NEWS','SKY SPORT','MAORI','THREE','TVSN','TE REO']:
+             cand=[x for x in nz if term in x['name'].upper()]
+             print('CHECKQA NZ',term,[(prefix,sum(bool(re.search(prefix,x['name'],re.I)) for x in cand)) for prefix in ['^NZ','^NZ[|]','^NZ:','^NZ.*RAW','^NZ.*ᴿᴬᵂ','^NZ.*HD','^NZ.*[+]1','^NZ.*POP','^NZ.*10','^NZ.*11','^NZ.*12']],sum(x['category_id'] in ids for x in cand))
            except Exception as e: print('CHECKQA inventory',type(e).__name__)
           PY
         env:
