@@ -22,10 +22,16 @@ jobs:
           ref: 21973ab5f47775104f880656b0cfc607d14e5f76
           persist-credentials: false
           sparse-checkout: standalone-xtream/scripts
+      - uses: actions/checkout@v4
+        with:
+          ref: 70cba3b4189f224e362bdbca57359e77466a8fae
+          path: reviewed
+          persist-credentials: false
+          sparse-checkout: scripts
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install boto3==1.42.78
+      - run: python -m pip install boto3==1.42.78 cryptography==46.0.3
       - name: Validate candidate without writing to production
         env:
           LTV_XTREAM_R2_BUCKET: loungetv-xtream-production-private
@@ -34,7 +40,7 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
         run: |
           python -m py_compile standalone-xtream/scripts/refresh_epg.py
-          python standalone-xtream/scripts/refresh_epg.py --scheduled-production --dry-run
+          python reviewed/scripts/guide_refresh.py --dry-run
       - name: Validate and refresh only the production guide
         if: github.ref == 'refs/heads/main'
         env:
@@ -42,4 +48,4 @@ jobs:
           R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
-        run: python standalone-xtream/scripts/refresh_epg.py --scheduled-production
+        run: python reviewed/scripts/guide_refresh.py
