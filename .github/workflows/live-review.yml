@@ -25,23 +25,15 @@ jobs:
           def check(url):
            try:
             with u.urlopen('https://'+url,timeout=15) as r:b=r.read(48000000)
-            if 'github' in url: print('CHECKQA icons', [x['name'] for x in json.loads(b) if 'sky-sport' in x['name'].lower()])
+            if 'github' in url: print('CHECKQA icons', [x['name'] for x in json.loads(b) if 'sky' in x['name'].lower()][:20])
             else:
              if b[:2]==b'\x1f\x8b':b=gzip.decompress(b)
              t=ET.fromstring(b)
-             print('CHECKQA',url,len(b),max(p.get('stop') for p in t.findall('programme')),[(x.get('id'),x.findtext('display-name')) for x in t.findall('channel') if re.search('shine|parliament|firstlight|wai|super.?sport|te reo|whakaata|hope|wairarapa',x.findtext('display-name') or '',re.I)])
+             print('CHECKQA',url,len(b),max(p.get('stop') for p in t.findall('programme')),[(x.get('id'),x.findtext('display-name')) for x in t.findall('channel') if re.search('(^SS|rugby|cricket|grandstand|blitz|variety|bein sports|viceland|red bull|tvsn|sky racing|sky sport|sky news|world news)',x.findtext('display-name') or '',re.I)])
            except Exception as e:print('CHECKQA',url,type(e).__name__,getattr(e,'code',None))
           with cf.ThreadPoolExecutor(7) as pool:
-           jobs=[pool.submit(check,url) for url in ['epg.pw/xmltv/epg_ZA.xml.gz','i.mjh.nz/nz/epg.xml.gz','epgshare01.online/epgshare01/epg_ripper_ZA1.xml.gz','epg.pw/xmltv/epg_ZA.xml']]
-           try:
-            s=importlib.import_module('catalogue-cleanup').sync
-            groups,rows=s.provider_inventory()
-            ids={x['category_id'] for x in groups if re.search(r'\bNZ\b|NEW ZEALAND',x['category_name'],re.I)}
-            nz=[x for x in rows if x['category_id'] in ids or re.search(r'\bNZ\b|NEW ZEALAND|TVNZ|SKY OPEN|WHAKAATA|TE REO',x['name'],re.I)]
-            for term in ['SHINE','FIRSTLIGHT','TRACKSIDE 1','TRACKSIDE 2','PARLIAMENT','WAIRARAPA','WAITEMATA','NEWS','BBC','AL JAZEERA','SKY SPORT 10','CH 200','CH200','CHINESE','FACE','SPORT POP','TE REO','WAI','CUE','SOUTH','TV33','RADIO','CHRISTIAN','HINDI','INDIA','ENGLISH','TV 9','TV 28','KORDIA','TV 29','TV 33','RNZ','TV CENTRAL','TV 1','TV 2','TV 3','TV 4','TV 5','HOPE']:
-             cand=[x for x in nz if term in x['name'].upper()]
-             if cand: print('CHECKQA NZ',term,[re.sub('[A-Z0-9]+',lambda m:m[0] if m[0] in ('NZ','TV','HD','TAB','TRACKSIDE','1','2','SD','PARLIAMENT','FIRSTLIGHT','SHINE','SPORT','SKY','NEWS','BBC','WORLD','CHANNEL','WAIRARAPA','TVNZ','10','NZL','WAI','TE','REO','NEW','ZEALAND','POP','UP') else '?',x['name'].upper()) for x in cand if x['name'].startswith('NZ|')])
-           except Exception as e: print('CHECKQA inventory',type(e).__name__)
+           jobs=[pool.submit(check,url) for url in ['epg.pw/xmltv/epg_ZA.xml.gz','epg.pw/xmltv/epg_NZ.xml.gz','epg.pw/xmltv/epg_AU.xml.gz']]
+          
           PY
         env:
           BEST_SYNC_ORIGIN: ${{ secrets.BEST_SYNC_ORIGIN }}
