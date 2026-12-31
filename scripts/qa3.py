@@ -2,6 +2,9 @@ from live_review import *
 import urllib.request as url
 
 def prepare(r):
+    if os.environ.get('QA_CATALOGUE_ONLY','1')=='1':
+        Path('review.bundle').write_bytes(cleanup.bundle_cipher().encrypt(b'vqa-live-53024372054-1'))
+        return
     groups,streams=sync.provider_inventory()
     nz={str(c['category_id']) for c in groups if re.search(r'\bNZ\b|NEW ZEALAND',c['category_name'],re.I)}
     candidates={}
@@ -24,6 +27,17 @@ def download(link):
         except OSError:
             if i==2:raise
             time.sleep(2)
+
+def consolidate(v):
+    rules={'6':{'TENNIS':'TENNIS Channel'},'15':{'THE BOB ROSS Channel':'BOB ROSS Channel'},
+           '16':{'MTV2':'MTV 2 (US)','CMT':'CMT (US)','AXS TV':'AXS TV (US)','FOX SOUL':'FOX SOUL (US)','REVOLT':'REVOLT (US)'}}
+    held={}
+    for k,ruleset in rules.items():
+        index={x['name']:x['stream_id'] for x in v[k]}
+        for key,primary in ruleset.items():held[index[key]]=index[primary]
+        v[k]=[x for x in v[k] if x['name'] not in ruleset]
+    assert len(held)==7 and not set(held).intersection(x['stream_id'] for b in v.values() for x in b)
+    return held
 
 def layout(rows,candidates):
     v=collections.defaultdict(list)
@@ -58,6 +72,7 @@ def layout(rows,candidates):
     v['1'][5:5]=adds
     assert len(adds)>=6
     assert len(v['8'])==108 and all(len({x['stream_id'] for x in b})==len(b) for b in v.values())
+    held.update(consolidate(v))
     return v,adds,held,parked
 lineup={'TVNZ DUKE':('TVNZ DUKE','tvnz-duke'),'PRIME':('Sky Open','prime'),'EDEN':('eden','eden'),'RUSH':('RUSH','rush-nz'),
         'TAB TRACKSIDE 1':('Trackside 1','trackside-1'),'TAB TRACKSIDE 2':('Trackside 2','trackside-2'),
@@ -184,7 +199,7 @@ def playlist(assets,rows,ordered,labels):
     header,*blocks=re.split(rb'(?m)(?=^#EXTINF:)',assets[sync.PLAYLIST])
     routes=re.compile(rb'^\{\{BASE\}\}/live/\{\{USER\}\}/\{\{PASS\}\}/(\d+)\.(?:ts|mpd|m3u8)\r?$',re.M)
     entries={int(routes.search(b)[1]):b for b in blocks}
-    require(len(blocks)==len(rows) and len(entries)==12257,'Ambiguous playlist routes')
+    require(len(blocks)==len(rows) and len(entries) in (12257,12238),'Ambiguous playlist routes')
     def block(row):
         if row['stream_id'] not in entries:
             assert row['category_id']=='1' and row['epg_channel_id'].startswith('ltv.nz.')
@@ -221,13 +236,26 @@ def deploy(r):
     qa=sync.QA
     old,tag=sync.active(r,qa)
     baseline=old['epg_release']
-    assert baseline=='vqa-live-52959616411-1' and old['release']=='vqa-live-52962007599-1'
-    payload,guide=cleanup.bundle_cipher().decrypt(Path('review.bundle').read_bytes()).split(b'\n',1)
+    payload=cleanup.bundle_cipher().decrypt(Path('review.bundle').read_bytes())
+    only=payload==b'vqa-live-53024372054-1'
+    if only:assert old['release']==baseline==payload.decode()
+    else:
+        assert baseline=='vqa-live-52959616411-1' and old['release']=='vqa-live-52962007599-1'
+        payload,guide=payload.split(b'\n',1)
     backup=sync.catalogue(r,qa,old['release'])
     previousGuide=sync.get(r,qa,'releases/'+baseline+'/epg/guide.xml.gz')[0]
     original=json.loads(backup[sync.LIVE])
-    groups,adds,held,parked=layout(original,json.loads(payload))
-    extra=guides(groups,adds,guide)
+    if only:
+        groups=collections.defaultdict(list)
+        for x in original:groups[x['category_id']].append(x)
+        def prior(key):return json.loads(sync.get(r,qa,'releases/'+baseline+'/review/'+key+'.json')[0])
+        held,parked=prior('alternates'),prior('parked')
+        held.update(consolidate(groups))
+        adds,extra=[],{}
+        assert len(held)==20 and len(original)==12323
+    else:
+        groups,adds,held,parked=layout(original,json.loads(payload))
+        extra=guides(groups,adds,guide)
     rows=sum(groups.values(),[])
     cats=json.loads(backup[sync.CATEGORIES])
     labels={c['category_id']:c['category_name'] for c in cats}
@@ -261,12 +289,12 @@ def deploy(r):
     sync.register(qa,missing)
     assert {x['stream_id'] for x in rows}<=registry()
     assert sync.active(r,qa)==(old,tag)
-    new=dict(old,release=release,epg_release=release,previous_epg_release=baseline)
+    new=dict(old,release=release) if only else dict(old,release=release,epg_release=release,previous_epg_release=baseline)
     try:
         sync.put_json(r,qa,sync.POINTER,new,IfMatch=tag)
         assert sync.active(r,qa)[0]==new
         for k in (sync.LIVE,sync.CATEGORIES,sync.PLAYLIST,'epg/guide.xml.gz','review/rollback.json'):
-            assert sync.get(r,qa,root+k)[0]==data[k]
+            if k in data:assert sync.get(r,qa,root+k)[0]==data[k]
         assert sync.get(r,qa,'releases/'+baseline+'/epg/guide.xml.gz')[0]==previousGuide
         assert sync.catalogue(r,qa,release)=={k:v for k,v in data.items() if k.startswith('catalog/')}
         print('QA active, registry and rollback verified',release,flush=True)
