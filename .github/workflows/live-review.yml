@@ -9,7 +9,28 @@ concurrency:
   group: lounge-tv-best-catalogue-qa
   cancel-in-progress: false
 jobs:
-  inspect-qa:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: lounge-tv-xtream-production-refresh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: pip install boto3==1.42.78 cryptography==46.0.3
+      - run: python scripts/live_review.py prepare
+        env:
+          R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
+          LTV_CATALOGUE_D1_TOKEN: ${{ secrets.LTV_CATALOGUE_D1_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: private-tv-review
+          path: review.bundle
+          retention-days: 1
+  qa:
+    needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: lounge-tv-xtream-qa-refresh
@@ -17,21 +38,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: private-tv-review
       - run: pip install boto3==1.42.78 cryptography==46.0.3
-      - run: |
-          cd scripts
-          python - <<'PY'
-          import importlib
-          c=importlib.import_module("catalogue-cleanup")
-          s=c.sync
-          r=c.client()
-          p,_=s.active(r,s.QA)
-          assert p["release"]=="vcat-sync-45779433008-1"
-          assert p["epg_release"]=="vqa-freeview-45136607167-1"
-          print("QA baseline available",len(s.catalogue(r,s.QA,p["release"])))
-          print("QA guide bytes",len(s.get(r,s.QA,'releases/'+p['epg_release']+'/epg/guide.xml.gz')[0]))
-          print("QA registry",s.d1(s.QA,'SELECT COUNT(*) AS total FROM stream_ids'))
-          PY
+      - run: python scripts/live_review.py qa
         env:
           R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
