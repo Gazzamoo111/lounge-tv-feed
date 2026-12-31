@@ -82,6 +82,22 @@ def playlist(assets,rows,ordered,labels):
     assert len(routes.findall(output[sync.PLAYLIST]))==len(ordered)
     return output[sync.PLAYLIST]
 
+def expire_cache(r):
+    # Only this job's disposable guide cache, never catalogue releases or rollback pointers.
+    qa=sync.QA
+    active,etag=sync.active(r,qa)
+    candidates=defaultdict(list)
+    cutoff=time.time()-3*86400
+    for obj in sync.objects(r,qa,'releases/vqa-refresh-'):
+        m=re.fullmatch(r'releases/(vqa-refresh-\d+-\d+)/(?:epg/(?:guide\.xml\.gz|short/\d+\.json)|review/rollback\.json)',obj['Key'])
+        if m and m[1] not in active.values():candidates[m[1]].append(obj)
+    for group in candidates.values():
+        if max(x['LastModified'].timestamp() for x in group)>=cutoff:continue
+        for i in range(0,len(group),500):
+            if sync.active(r,qa)!=(active,etag):return
+            result=r.delete_objects(Bucket=qa,Delete={'Objects':[{'Key':x['Key']} for x in group[i:i+500]],'Quiet':True})
+            assert not result.get('Errors')
+
 def publish(r):
     qa=sync.QA
     old,tag=sync.active(r,qa)
@@ -111,6 +127,7 @@ def publish(r):
             prior=json.loads(sync.get(r,qa,'releases/'+BASE+'/'+key)[0])
             if name=='alternates':prior.update(held)
             data[key]=sync.encode(prior)
+    if not initial:expire_cache(r)
     print('CHECKQA rows, hidden',len(rows),len(held),flush=True)
     guide=cleanup.bundle_cipher().decrypt(Path('review.bundle').read_bytes())
     working={k:[x.copy() for x in b] for k,b in v.items()}
