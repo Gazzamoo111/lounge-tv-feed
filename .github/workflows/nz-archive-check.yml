@@ -31,11 +31,9 @@ jobs:
           ids={x['playlist_index']:x.get('matched_tvg_id','') for x in mappings}
           print('CHECK baseline',len(original),list(original[0].keys()),len(mappings))
           for i,row in enumerate(original):
-              fields=[v for k,v in row.items() if isinstance(v,str) and re.search('name|label|title|tvg|channel',k)]
-              fields.append(ids.get(i,'') or '')
-              merged=' '.join(fields).upper()
-              if re.search(r'TV\s*NZ\s*[-. ]?(1|2|ONE|TWO)|\bTV\s*(ONE|TWO)\b|NZ\s*[|:]\s*(TV\s*)?(ONE|TWO|1|2)\b',merged):
-                  print('CHECK candidate',i,row.get('stream_id') in s.FREEVIEW, [v[:50] for v in fields if re.fullmatch(r"[\w .()|+:/-]{1,60}",v) and '//' not in v][:5])
+              label=row['name'].upper()
+              if re.search(r'\bTV\s*(ONE|TWO)\b|\bNZ\s*[|:]|\bTVNZ|NEW ZEALAND',label) or row['stream_id'] in s.FREEVIEW:
+                  print('CHECK name',i,re.sub('[^ A-Z0-9|()+.-]','',label)[:55])
           PY
         env:
           R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
