@@ -176,6 +176,10 @@ def publish(r):
             p.clear()
         return active,future
     before,_=coverage(previousGuide)
+    for sid,n in guide_sport.targets.items():
+        short=json.loads(gzip.decompress(fresh["epg/short/"+str(sid)+".json"]))["epg_listings"]
+        assert short and short[0]["epg_id"]==guide_sport.gid(n) and short[0]["start_timestamp"]<=time.time()<short[0]["stop_timestamp"]
+    print("CHECKQA four English short guides current",flush=True)
     active,future=coverage(fresh['epg/guide.xml.gz'])
     print('CHECKQA current IDs before, after, 12h',len(before),len(active),len(future),flush=True)
     assert len(active)>=max(850,.93*len(before)) and len(future)>=800
