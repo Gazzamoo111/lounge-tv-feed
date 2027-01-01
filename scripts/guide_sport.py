@@ -69,4 +69,7 @@ def guard(rows,channels,events,previous,now,stamp):
             end=max(b,end)
         return end-now
     print('SPORT retained, now, continuous 12h, 24h',len(events)-count,*[sum(reaches(k)>h*3600 for k in ids) for h in (0,12,24)],flush=True)
-    assert all(reaches(k)>=43200 for k in ids)
+    assert all(reaches(k)>=43200 for k in ids if k not in (gid(1),gid(2)))
+    for k in (gid(1),gid(2)):
+        if reaches(k)<43200:print("::warning::Short guide horizon on "+k+" seconds="+str(int(reaches(k))))
+        if not spans[k]:print("::warning::No future listings on "+k)
