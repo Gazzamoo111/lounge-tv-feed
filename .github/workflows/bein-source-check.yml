@@ -1,0 +1,40 @@
+name: Compare beIN regional metadata
+on:
+  push:
+    branches: [qa/live-review-20270101]
+    paths: ['.github/workflows/bein-source-check.yml']
+permissions:
+  contents: read
+concurrency:
+  group: lounge-tv-best-catalogue-qa
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: lounge-tv-xtream-production-refresh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: pip install boto3==1.42.78 cryptography==46.0.3
+      - run: |
+          cd scripts
+          python - <<'PY'
+          import importlib,json,re
+          c=importlib.import_module('catalogue-cleanup')
+          s=c.sync
+          r=c.client()
+          p,_=s.active(r,s.PROD)
+          original=json.loads(s.get(r,s.PROD,s.INPUT+'catalogue-index-baseline.json')[0])
+          mappings=json.loads(s.get(r,s.PROD,s.INPUT+'LoungeTV_EPG_Mappings.json')[0])['items']
+          matches={x['playlist_index']:x for x in mappings}
+          for i,row in enumerate(original):
+              if 'BEIN SPORT' in row['name'].upper():
+                  m=matches.get(i,{})
+                  print('CHECK',row['stream_id'],re.sub('[^ A-Za-z0-9|().+-]','',row['name'])[:45],[(k,v) for k,v in m.items() if isinstance(v,str) and re.fullmatch(r'[A-Za-z0-9 |()._+-]{1,60}',v) and ('bein' in v.lower() or 'region' in k)])
+          PY
+        env:
+          R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
