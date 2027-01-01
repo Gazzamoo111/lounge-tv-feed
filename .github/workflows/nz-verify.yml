@@ -1,0 +1,44 @@
+name: NZ inventory comparison
+on:
+  push:
+    branches: [qa/live-review-20270101]
+    paths: ['.github/workflows/nz-verify.yml']
+permissions:
+  contents: read
+concurrency:
+  group: lounge-tv-best-catalogue-qa
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: lounge-tv-xtream-production-refresh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: pip install boto3==1.42.78 cryptography==46.0.3
+      - run: |
+          cd scripts
+          python - <<'PY'
+          import importlib,json,re
+          c=importlib.import_module('catalogue-cleanup')
+          s=c.sync
+          r=c.client()
+          p,_=s.active(r,s.PROD)
+          nz=json.loads(s.get(r,s.PROD,'releases/'+p['release']+'/catalog/by-category/1.json')[0])
+          _,streams=s.provider_inventory()
+          index={int(x['stream_id']):x for x in streams}
+          for key,(name,code) in importlib.import_module('qa3').lineup.items():
+              x=next(x for x in nz if x['epg_channel_id']=='ltv.nz.'+code)
+              candidates=[t for t in streams if t['name'].upper().startswith('NZ|') and key in t['name'].upper()]
+              print('NZCHECK',code,'matched',index.get(x['stream_id']) in candidates,'options',len(candidates))
+          PY
+        env:
+          R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
+          BEST_SYNC_ORIGIN: ${{ secrets.BEST_SYNC_ORIGIN }}
+          BEST_SYNC_USERNAME: ${{ secrets.BEST_SYNC_USERNAME }}
+          BEST_SYNC_PASSWORD: ${{ secrets.BEST_SYNC_PASSWORD }}
+          BEST_SYNC_ALLOW_HTTP: ${{ vars.BEST_SYNC_ALLOW_HTTP }}
