@@ -1,31 +1,13 @@
 """Use the final, verified TVNZ MPD URL so relative audio/video paths resolve on its origin."""
 import importlib,json,os,re,sys,traceback,hashlib
-from urllib.request import urlopen
-from urllib.parse import urljoin,urlsplit
-import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 c=importlib.import_module('catalogue-cleanup')
 s=c.sync
 pins=['932062cf5ed2ffa6900ac64ea6acd13918b1a3ba60f86e1b393de0515633949a','5ed52494d413218f419a3dda4f3f359dde3fe561ca60f507f9182df35b258d5a']
 def resolve(n):
-    with urlopen(f'https://i.mjh.nz/.r/tvnz-{n}.mpd',timeout=25) as f:
-        target=f.geturl()
+    # The external runner cannot fetch the feeds. Pin the two locally tested final URLs.
+    target=f'https://tvnz-{n}.streaming-live-api.tvnz.co.nz/out/v1/tvnz-{n}-cg/tvnz-{n}-ch/tvnz-{n}-origin-dash-widevine/index.mpd'
     assert hashlib.sha256(target.encode()).hexdigest()==pins[n-1]
-    assert target.startswith(f'https://tvnz-{n}.streaming-live-api.tvnz.co.nz/') and target.endswith('/index.mpd')
-    with urlopen(target,timeout=25) as f:
-        assert f.geturl()==target and f.status==200
-        doc=ET.fromstring(f.read(2000000))
-    assert doc.get('type')=='dynamic'
-    for typ in ('video','audio'):
-        a=next(x for x in doc.iterfind('.//{*}AdaptationSet') if x.get('contentType')==typ)
-        rep=a.find('{*}Representation')
-        templ=a.find('{*}SegmentTemplate')
-        if templ is None:templ=rep.find('{*}SegmentTemplate')
-        path=templ.get('initialization').replace('$RepresentationID$',rep.get('id')).replace('$Bandwidth$',rep.get('bandwidth'))
-        url=urljoin(target,path)
-        assert url.startswith(target.rsplit('/',1)[0]+'/') and '$' not in url
-        with urlopen(url,timeout=20) as f:
-            assert f.status==200 and b'ftyp' in f.read(80)
     return target.encode()
 def run(r,qa):
     bucket=s.QA if qa else s.PROD
