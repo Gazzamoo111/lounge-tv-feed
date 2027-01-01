@@ -1,0 +1,40 @@
+name: Check TVNZ availability without modifying either catalogue
+on:
+  push:
+    branches: [qa/live-review-20270101]
+    paths: ['.github/workflows/tvnz-availability.yml']
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: lounge-tv-xtream-production-refresh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          cd scripts
+          python - <<'PY'
+          import importlib,os,re
+          from urllib.parse import urlsplit
+          sync=importlib.import_module('catalogue-sync')
+          p=urlsplit(os.environ['BEST_SYNC_ORIGIN'])
+          if p.scheme!='https':
+              print('CHECK no TLS inventory configured')
+              exit()
+          groups,rows=sync.provider_inventory()
+          nz={str(c['category_id']) for c in groups if re.search(r'\bNZ\b|NEW ZEALAND',c['category_name'],re.I)}
+          for n,word in [('1','ONE'),('2','TWO')]:
+              count=0
+              for row in rows:
+                  name=re.sub('[^A-Z0-9]','',row['name'].upper())
+                  if re.search('TVNZ('+n+'|'+word+')',name) or (str(row['category_id']) in nz and re.match('^(NZ)?(TV)?('+n+'|'+word+')(HD|SD|FHD|$)',name)):count+=1
+              print('CHECK TVNZ',n,'candidate count',count)
+          PY
+        env:
+          BEST_SYNC_ORIGIN: ${{ secrets.BEST_SYNC_ORIGIN }}
+          BEST_SYNC_USERNAME: ${{ secrets.BEST_SYNC_USERNAME }}
+          BEST_SYNC_PASSWORD: ${{ secrets.BEST_SYNC_PASSWORD }}
+          BEST_SYNC_ALLOW_HTTP: 'false'
