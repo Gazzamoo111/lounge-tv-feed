@@ -1,0 +1,42 @@
+name: NZ original lineup restore
+on:
+  push:
+    branches: [qa/live-review-20270101]
+    paths: ['.github/workflows/nz-restore.yml','scripts/nz_restore.py']
+permissions:
+  contents: read
+concurrency:
+  group: lounge-tv-best-catalogue-qa
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: lounge-tv-xtream-qa-refresh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: pip install boto3==1.42.78 cryptography==46.0.3
+      - run: python scripts/nz_restore.py qa
+        env:
+          R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
+
+  activate:
+    needs: prepare
+    concurrency: lounge-tv-best-catalogue-production
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: lounge-tv-xtream-production-refresh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: pip install boto3==1.42.78 cryptography==46.0.3
+      - run: python scripts/nz_restore.py production
+        env:
+          R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
