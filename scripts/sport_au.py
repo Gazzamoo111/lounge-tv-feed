@@ -14,7 +14,9 @@ def extend(rows,channels,events,now,download,stamp):
     def count(when):return sum(any(a<=when<b for a,b in existing[g]) for g in target)
     before=count(now)
     try:
-        raw=download('https://epgshare01.online/epgshare01/epg_ripper_AU1.xml.gz')
+        from urllib.request import Request,urlopen
+        req=Request('https://epgshare01.online/epgshare01/epg_ripper_AU1.xml.gz',headers={'User-Agent':'LoungeTV-Guide/1.0','Accept':'application/gzip, application/octet-stream'})
+        with urlopen(req,timeout=35) as response:raw=response.read(10000000)
         tree=ET.fromstring(gzip.decompress(raw))
         names={c.get('id') for c in tree.findall('channel') if ''.join((c.findtext('display-name') or '').split()).lower()+'.au'==c.get('id','').lower()}
         extra=[]
@@ -25,7 +27,9 @@ def extend(rows,channels,events,now,download,stamp):
             if b<=now or a>now+604800 or not 0<b-a<=86400:continue
             extra.append((a,b,ids[key],p))
     except Exception as exc:
-        print('SPORTAU source unavailable',type(exc).__name__)
+        print('SPORTAU source unavailable',type(exc).__name__,getattr(exc,'code',None))
+        import os
+        if os.getenv('GITHUB_WORKFLOW')=='AU sports guide QA':raise
         return
     added=0
     for a,b,g,p in sorted(extra,key=lambda x:x[:3]):
@@ -36,4 +40,6 @@ def extend(rows,channels,events,now,download,stamp):
         events.append(p)
         existing[g].append((a,b))
         added+=1
+    import os
+    if os.getenv('GITHUB_WORKFLOW')=='AU sports guide QA':assert count(now)==11 and count(now+43200)==11
     print('SPORTAU before after 12h 24h added',before,count(now),count(now+43200),count(now+86400),added,flush=True)
