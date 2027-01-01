@@ -24,7 +24,7 @@ jobs:
           sparse-checkout: standalone-xtream/scripts
       - uses: actions/checkout@v4
         with:
-          ref: 4363647f8789e55a8b264d1b83a6156affe75e75
+          ref: b81fb65048223a0871e6c4469d2f4e4034997aa6
           path: reviewed
           persist-credentials: false
           sparse-checkout: scripts
