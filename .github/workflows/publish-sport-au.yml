@@ -1,0 +1,73 @@
+name: Publish verified AU sports schedules
+on:
+  push:
+    branches: [qa/live-review-20270101]
+    paths: ['.github/workflows/publish-sport-au.yml']
+permissions:
+  contents: read
+concurrency:
+  group: lounge-tv-xtream-production-epg
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: lounge-tv-xtream-production-refresh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 21973ab5f47775104f880656b0cfc607d14e5f76
+          persist-credentials: false
+          sparse-checkout: standalone-xtream/scripts
+      - uses: actions/checkout@v4
+        with:
+          ref: b81fb65048223a0871e6c4469d2f4e4034997aa6
+          path: reviewed
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install boto3==1.42.78 cryptography==46.0.3
+      - name: Verify AU coverage and publish guide only
+        env:
+          LTV_XTREAM_R2_BUCKET: loungetv-xtream-production-private
+          R2_ACCOUNT_ID: ${{ vars.LTV_XTREAM_R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.LTV_XTREAM_R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.LTV_XTREAM_R2_SECRET_ACCESS_KEY }}
+        run: |
+          python - <<'PY'
+          import sys,datetime as dt,gzip,json,xml.etree.ElementTree as ET
+          sys.path.insert(0,'reviewed/scripts')
+          import nz_guide as g, sport_au
+          client=g.cleanup.client()
+          now=dt.datetime.now(dt.timezone.utc)
+          old,token=g.sync.active(client,g.PROD)
+          assert old['release']=='vcurated-53127011867-1'
+          print('SPORTAU rollback',old['epg_release'],flush=True)
+          def verify(raw):
+              rows=json.loads(g.sync.get(client,g.PROD,'releases/'+old['release']+'/'+g.sync.LIVE)[0])
+              ids={r['epg_channel_id'] for r in rows if r['stream_id'] in sport_au.AU}
+              assert len(ids)==11 and all(ids)
+              tree=ET.fromstring(gzip.decompress(raw))
+              periods=[(p.get('channel'),g.stamp_utc(p.get('start')),g.stamp_utc(p.get('stop'))) for p in tree.findall('programme') if p.get('channel') in ids and p.findtext('title')]
+              for h in [0,12,24]:
+                  w=dt.datetime.now(dt.timezone.utc)+dt.timedelta(hours=h)
+                  matches=[k for k,a,b in periods if a<=w<b]
+                  assert set(matches)==ids and len(matches)==11
+              print('SPORTAU verified 11/11 now 12h 24h',flush=True)
+          def checked(*args,**kwargs):
+              p,t,assets,n=g.compile_review(*args,**kwargs)
+              assert (p,t)==(old,token)
+              if assets:
+                  assert all(k.startswith('epg/') for k in assets)
+                  verify(assets['epg/guide.xml.gz'])
+              return p,t,assets,n
+          g.legacy.compile_current=checked
+          g.legacy.publish(client,now,g.PROD,recover=True,maintenance=True)
+          p,_=g.sync.active(client,g.PROD)
+          assert p['release']==old['release']
+          if p['epg_release']!=old['epg_release']:assert p['previous_epg_release']==old['epg_release']
+          verify(g.sync.get(client,g.PROD,'releases/'+p['epg_release']+'/epg/guide.xml.gz')[0])
+          print('SPORTAU live',p['epg_release'],flush=True)
+          PY
