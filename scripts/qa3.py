@@ -149,6 +149,8 @@ def guides(v,adds,guide):
     chosen={x['epg_channel_id']:x for x in out if x['epg_channel_id']}
     allp=[p for p in tree.findall('programme') if p.get('channel') in chosen and p.get('channel') not in replace]
     for b in replace.values():allp.extend(b)
+    import sport_au
+    sport_au.extend(out,channels,allp,now,download,stamp_utc)
     tree[:]=[]
     for gid,x in chosen.items():
         if gid not in channels:continue
