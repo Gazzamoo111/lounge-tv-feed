@@ -52,7 +52,6 @@ def run(r,qa):
     def stage(k):
         mime='audio/x-mpegurl' if k==s.PLAYLIST else 'application/json'
         r.put_object(Bucket=bucket,Key=root+k,Body=assets[k],ContentType=mime,IfNoneMatch='*')
-    from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=10) as pool:list(pool.map(stage,assets))
     assert s.catalogue(r,bucket,release)==assets
     s.put_json(r,bucket,root+'review/rollback.json',dict(pointer=p,original=s.sha(original)),IfNoneMatch='*')
