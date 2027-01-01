@@ -1,8 +1,8 @@
-name: NZ original lineup restore
+name: Compare NZ production records read only
 on:
   push:
     branches: [qa/live-review-20270101]
-    paths: ['.github/workflows/nz-restore.yml','scripts/nz_restore.py']
+    paths: ['.github/workflows/nz-compare.yml','scripts/nz_compare.py']
 permissions:
   contents: read
 concurrency:
